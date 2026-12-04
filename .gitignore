@@ -1,0 +1,17 @@
+/target
+backups/
+*.tmp
+*.bak
+__pycache__/
+*.pyc
+.DS_Store
+
+# Exclude local raw BK100 Pro USB device dumps, local backups, and archived prototype
+/user.dat
+/user.dat.bak.*
+/template.fp10
+/template.fp10.1
+/ssrface.dat
+/backup/
+/local-hw-fixtures/
+/prototype-py/

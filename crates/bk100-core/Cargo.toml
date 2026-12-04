@@ -1,0 +1,11 @@
+[package]
+name = "bk100-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bk100-env = { path = "../bk100-env" }
+csv.workspace = true
+chrono.workspace = true
+thiserror.workspace = true

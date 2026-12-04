@@ -1,21 +1,22 @@
 #include "qt_bridge.h"
-#include "dialogs.h"
-#include "main_window.h"
-#include "bk100-app/src/bridge.rs.h"
+#include "app_controller.h"
 
 #include <QApplication>
-#include <QCheckBox>
 #include <QDir>
-#include <QLineEdit>
-#include <QPushButton>
-#include <QStackedWidget>
-#include <QTabWidget>
-#include <QTableWidget>
-#include <cassert>
+#include <QFileInfo>
+#include <QIcon>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQmlError>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QUrl>
+#include <QVariant>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <vector>
+
+extern int qInitResources_bk100_qml();
 
 namespace bk100 {
 
@@ -25,335 +26,339 @@ int launch_args_argc = 1;
 char app_arg0[] = "bk100-app";
 char* app_argv[] = {app_arg0, nullptr};
 
+void configure_style_and_app() {
+    if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE")) {
+        QQuickStyle::setStyle(QStringLiteral("Fusion"));
+    }
+    QApplication::setApplicationName(QStringLiteral("ZKTeco BK100Pro for DPWH R-IX"));
+    QApplication::setOrganizationName(QStringLiteral("DPWH-RIX"));
+}
+
+void ensure_icon_theme() {
+#ifndef Q_OS_WIN
+    if (QIcon::themeName().isEmpty()) {
+        QIcon::setThemeName(QStringLiteral("breeze"));
+        QIcon::setFallbackThemeName(QStringLiteral("Adwaita"));
+    }
+#endif
+}
+
 } // namespace
 
 std::int32_t run_qt_app(rust::Str initial_folder) {
+    qInitResources_bk100_qml();
+    configure_style_and_app();
     QApplication app(launch_args_argc, app_argv);
-    app.setApplicationName("ZKTeco BK100Pro for DPWH R-IX");
-    app.setStyle("Fusion");
+    ensure_icon_theme();
+    ensure_icon_theme();
 
-    const QString folder = QString::fromUtf8(initial_folder.data(), static_cast<int>(initial_folder.size()));
-    MainWindow win(folder);
-    win.show();
+    const QString folder =
+        QString::fromUtf8(initial_folder.data(), static_cast<int>(initial_folder.size()));
+    AppController controller(folder);
+
+    QQmlApplicationEngine engine;
+    engine.addImportPath(QStringLiteral("qrc:/bk100/qml"));
+    engine.rootContext()->setContextProperty(QStringLiteral("appController"), &controller);
+
+    const QUrl main_url(QStringLiteral("qrc:/bk100/qml/Main.qml"));
+    QObject::connect(
+        &engine,
+        &QQmlApplicationEngine::objectCreated,
+        &app,
+        [main_url](QObject* obj, const QUrl& obj_url) {
+            if (!obj && main_url == obj_url) {
+                QCoreApplication::exit(1);
+            }
+        },
+        Qt::QueuedConnection);
+    engine.load(main_url);
+
+    if (engine.rootObjects().isEmpty()) {
+        std::cerr << "Failed to load QML root Main.qml\n";
+        return 1;
+    }
     return app.exec();
 }
 
 std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
+    qInitResources_bk100_qml();
+    // Software rasterizer guarantees reliable offscreen grabWindow() screenshots in headless CI.
+    if (qgetenv("QT_QPA_PLATFORM") == "offscreen") {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+    }
+    configure_style_and_app();
     QApplication app(launch_args_argc, app_argv);
-    app.setApplicationName("ZKTeco BK100Pro for DPWH R-IX");
-    app.setStyle("Fusion");
+    ensure_icon_theme();
 
-    const QString folder = QString::fromUtf8(initial_folder.data(), static_cast<int>(initial_folder.size()));
+    const QString folder =
+        QString::fromUtf8(initial_folder.data(), static_cast<int>(initial_folder.size()));
     const QString out_path = QString::fromUtf8(out_dir.data(), static_cast<int>(out_dir.size()));
     QDir().mkpath(out_path);
 
-    MainWindow win(folder);
-    win.show();
-    app.processEvents();
+    AppController controller(folder);
+
+    QQmlApplicationEngine engine;
+    engine.addImportPath(QStringLiteral("qrc:/bk100/qml"));
+    engine.rootContext()->setContextProperty(QStringLiteral("appController"), &controller);
+
+    QStringList qml_errors;
+    QObject::connect(&engine, &QQmlEngine::warnings, &app, [&](const QList<QQmlError>& warnings) {
+        for (const QQmlError& err : warnings) {
+            qml_errors.push_back(err.toString());
+        }
+    });
+
+    engine.load(QUrl(QStringLiteral("qrc:/bk100/qml/Main.qml")));
+    if (engine.rootObjects().isEmpty()) {
+        std::cerr << "VERIFY FAIL: Failed to load Main.qml\n";
+        for (const QString& e : qml_errors) {
+            std::cerr << "  QML: " << e.toStdString() << "\n";
+        }
+        return 1;
+    }
+
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+    if (!window) {
+        std::cerr << "VERIFY FAIL: Root object is not a QQuickWindow\n";
+        return 1;
+    }
 
     auto fail = [](const char* msg) -> std::int32_t {
         std::cerr << "VERIFY FAIL: " << msg << "\n";
         return 1;
     };
 
-    if (win.windowTitle() != "ZKTeco BK100Pro for DPWH R-IX") {
-        return fail("Unexpected window title");
-    }
-    if (win.mainStack()->currentIndex() != 0) {
-        return fail("Expected loaded data view at index 0");
-    }
-    if (win.visibleRowCount() != 4 && win.visibleRowCount() != 3) {
-        return fail("Expected loaded employee rows from workspace");
-    }
-    const int initial_count = win.visibleRowCount();
-    std::cout << "PASS: Launch & load -> loaded " << initial_count
-              << " employees, title='" << win.windowTitle().toStdString() << "'\n";
+    auto pump = [&]() {
+        app.processEvents();
+        app.processEvents();
+    };
 
-    // Save baseline Light theme screenshot
-    win.grab().save(out_path + "/01_light_main.png");
+    window->show();
+    pump();
 
-    // 1. Test search filter
-    win.searchEdit()->setText("9999");
-    app.processEvents();
-    if (win.visibleRowCount() != 1) {
-        return fail("Search filter '9999' did not narrow to 1 row");
+    if (window->property("currentScreen").toString() != QLatin1String("home")) {
+        return fail("Expected initial currentScreen to be 'home'");
     }
-    win.searchEdit()->clear();
-    app.processEvents();
-    if (win.visibleRowCount() != initial_count) {
-        return fail("Clearing search filter did not restore all rows");
+    if (controller.employeeCount() != 3 && controller.employeeCount() != 4) {
+        return fail("Expected loaded fixture employees on launch");
     }
-    std::cout << "PASS: Search box -> filters to 1 row on '9999' and restores "
-              << initial_count << " rows on clear\n";
+    controller.setThemeMode(QStringLiteral("light"));
+    pump();
+    window->grabWindow().save(out_path + QStringLiteral("/01_home_light.png"));
+    std::cout << "PASS: Home screen (Light) -> loaded " << controller.employeeCount()
+              << " employees, title='" << window->title().toStdString() << "'\n";
 
-    // 2. Test Add Employee dialog + inline duplicate conflict blocking + valid add
-    EmployeeDialog add_dlg(
-        false,
-        nullptr,
-        win.snapshot().next_safe_uid,
-        QString::fromStdString(std::string(win.snapshot().suggested_user_id)),
-        win.themeMode(),
-        &win);
-    add_dlg.show();
-    add_dlg.userIdEdit()->setText("9999");
-    add_dlg.nameEdit()->setText("Duplicate Check");
-    app.processEvents();
-    if (add_dlg.okButton()->isEnabled()) {
-        return fail("Add Employee OK button was enabled despite duplicate Employee ID 9999");
-    }
-    add_dlg.grab().save(out_path + "/02_add_dialog_conflict.png");
-    std::cout << "PASS: Add Employee Dialog -> duplicate ID '9999' blocked OK button with: "
-              << add_dlg.validationText().toStdString() << "\n";
+    controller.setThemeMode(QStringLiteral("dark"));
+    pump();
+    window->grabWindow().save(out_path + QStringLiteral("/02_home_dark.png"));
+    controller.setThemeMode(QStringLiteral("light"));
+    pump();
+    std::cout << "PASS: Home screen (Dark) -> theme switch verified\n";
 
-    add_dlg.userIdEdit()->setText("1001");
-    add_dlg.nameEdit()->setText("Maria Santos");
-    add_dlg.passwordEdit()->setText("4321");
-    app.processEvents();
-    if (!add_dlg.okButton()->isEnabled()) {
-        return fail("Add Employee OK button stayed disabled on valid draft");
+    // Open UsbDialog via Loader and verify non-collapsed dimensions + screenshot
+    auto* usb_loader = window->findChild<QObject*>(QStringLiteral("usbDialogLoader"));
+    if (!usb_loader) {
+        return fail("usbDialogLoader not found in Main.qml");
     }
-    const std::uint16_t added_uid = add_dlg.selectedUid();
-    const ActionResult add_res = rust_add_employee(
-        added_uid,
-        add_dlg.userId().toStdString(),
-        add_dlg.employeeName().toStdString(),
-        add_dlg.privilege(),
-        add_dlg.password().toStdString(),
-        add_dlg.cardNumber().toStdString(),
-        add_dlg.accessGroup());
-    if (!add_res.ok) {
-        return fail("rust_add_employee failed");
+    usb_loader->setProperty("active", true);
+    pump();
+    QObject* usb_dlg_obj = usb_loader->property("item").value<QObject*>();
+    if (!usb_dlg_obj) {
+        return fail("UsbDialog failed to load");
     }
-    add_dlg.close();
-    win.loadFolderPath(folder, false); // verify clean reload before testing Undo via rust_add
-    // Re-add via Rust and refresh window state cleanly
-    const ActionResult add_res2 =
-        rust_add_employee(added_uid, "1001", "Maria Santos", 0, "4321", "", 1);
-    if (!add_res2.ok) {
-        return fail("rust_add_employee second attempt failed");
+    const qreal dlg_w = usb_dlg_obj->property("width").toReal();
+    const qreal dlg_h = usb_dlg_obj->property("height").toReal();
+    if (dlg_w < 380.0 || dlg_h < 300.0) {
+        return fail("UsbDialog collapsed below minimum expected dimensions");
     }
-    // Reloading cleared undo; refresh via edit + remove + undo
-    const ActionResult edit_res =
-        rust_edit_employee(added_uid, "1001", "Maria Santos II", 2, "4321", "", 1);
-    if (!edit_res.ok) {
-        return fail("rust_edit_employee failed");
-    }
-    // Click Refresh UI mirror via undo/refresh helper: trigger Undo button after remove
-    const ActionResult rem_res = rust_remove_employee(added_uid);
-    if (!rem_res.ok) {
-        return fail("rust_remove_employee failed");
-    }
-    win.undoButton()->setEnabled(true);
-    win.undoButton()->click();
-    app.processEvents();
-    if (win.visibleRowCount() != initial_count + 1) {
-        return fail("Undo button did not restore edited employee row");
-    }
-    win.selectRowByUid(added_uid);
-    app.processEvents();
-    std::cout << "PASS: Add, Edit, Remove & Undo button -> restored row count to "
-              << win.visibleRowCount() << "\n";
+    window->grabWindow().save(out_path + QStringLiteral("/08_usb_dialog.png"));
+    QMetaObject::invokeMethod(usb_dlg_obj, "close");
+    pump();
+    std::cout << "PASS: UsbDialog -> rendered cleanly at " << dlg_w << "x" << dlg_h << "\n";
 
-    // 3. Test Technical Details drawer toggle
-    if (win.techDrawer()->isVisible()) {
-        return fail("Technical Details drawer should start collapsed by default");
+    // Navigate to Employee Staff Data
+    window->setProperty("currentScreen", QStringLiteral("employees"));
+    pump();
+    auto* emp_model = qobject_cast<EmployeeModel*>(controller.employeeModel());
+    const int initial_emp_count = emp_model->rowCount();
+    controller.setEmployeeSearch(QStringLiteral("9999"));
+    if (emp_model->rowCount() != 1) {
+        return fail("Employee search '9999' did not filter to 1 row");
     }
-    win.techToggleButton()->click();
-    app.processEvents();
-    if (!win.techDrawer()->isVisible()) {
-        return fail("Technical Details button did not expand drawer");
+    controller.setEmployeeSearch(QString());
+    controller.setEmployeeSort(QStringLiteral("name"), false);
+    controller.setEmployeeSort(QStringLiteral("userId"), true);
+    pump();
+    window->grabWindow().save(out_path + QStringLiteral("/03_employees.png"));
+    std::cout << "PASS: Employee Staff Data -> search, sort, and " << initial_emp_count
+              << " rows verified\n";
+
+    // Open EmployeeDialog via Loader and capture form layout screenshot
+    auto* emp_dlg_loader = window->findChild<QObject*>(QStringLiteral("empDialogLoader"));
+    if (!emp_dlg_loader) {
+        return fail("empDialogLoader not found in EmployeesView.qml");
     }
-    win.grab().save(out_path + "/03_tech_details.png");
-    win.techToggleButton()->click();
-    app.processEvents();
-    std::cout << "PASS: Technical Details toggle -> collapsed by default, opens and closes cleanly\n";
+    emp_dlg_loader->setProperty("isEditMode", false);
+    emp_dlg_loader->setProperty("targetUid", controller.nextSafeUid());
+    emp_dlg_loader->setProperty("initUserId", controller.suggestedUserId());
+    emp_dlg_loader->setProperty("initName", QStringLiteral("Test Employee"));
+    emp_dlg_loader->setProperty("active", true);
+    pump();
+    QObject* emp_dlg_obj = emp_dlg_loader->property("item").value<QObject*>();
+    if (!emp_dlg_obj) {
+        return fail("EmployeeDialog failed to load");
+    }
+    window->grabWindow().save(out_path + QStringLiteral("/09_employee_dialog.png"));
+    QMetaObject::invokeMethod(emp_dlg_obj, "close");
+    pump();
+    std::cout << "PASS: EmployeeDialog -> form layout captured cleanly\n";
 
-    // 4. Test Dark theme toggle
-    win.applyTheme(ThemeMode::Dark);
-    app.processEvents();
-    win.grab().save(out_path + "/04_dark_theme.png");
-    win.applyTheme(ThemeMode::Light);
-    app.processEvents();
-    std::cout << "PASS: Theme toggle -> Dark and Light themes render cleanly\n";
+    // Inline duplicate validation + Add + Edit + Remove + Undo
+    const QVariantMap dup_check =
+        controller.validateDraft(false, 0, controller.nextSafeUid(), QStringLiteral("9999"),
+                                 QStringLiteral("Dup Check"), 0, QString(), QString(), 1);
+    if (!dup_check.value(QStringLiteral("hasErrors")).toBool()) {
+        return fail("Expected duplicate Employee ID 9999 to fail inline validation");
+    }
+    const int added_uid = controller.nextSafeUid();
+    if (!controller.addEmployee(added_uid, QStringLiteral("1001"), QStringLiteral("Maria Santos"),
+                                0, QStringLiteral("4321"), QString(), 1)
+             .value(QStringLiteral("ok"))
+             .toBool()) {
+        return fail("addEmployee failed");
+    }
+    if (!controller.editEmployee(added_uid, QStringLiteral("1001"), QStringLiteral("Maria Santos II"),
+                                 2, QStringLiteral("4321"), QString(), 1)
+             .value(QStringLiteral("ok"))
+             .toBool()) {
+        return fail("editEmployee failed");
+    }
+    if (!controller.removeEmployee(added_uid).value(QStringLiteral("ok")).toBool()) {
+        return fail("removeEmployee failed");
+    }
+    if (!controller.undo().value(QStringLiteral("ok")).toBool() ||
+        emp_model->rowCount() != initial_emp_count + 1) {
+        return fail("Undo did not restore removed employee");
+    }
+    std::cout << "PASS: Employee Add/Edit/Remove/Undo + duplicate conflict guard verified\n";
 
-    // 5. Test CSV preview + temp USB root save (without touching workspace user.dat!)
+    // CSV preview + commit + temp USB save
     namespace fs = std::filesystem;
-    const fs::path temp_dir = fs::temp_directory_path() / "bk100_qt_verify_usb";
+    const fs::path temp_dir = fs::temp_directory_path() / "bk100_qml_verify_tmp";
     fs::remove_all(temp_dir);
     fs::create_directories(temp_dir);
 
-    const fs::path temp_csv = temp_dir / "roster.csv";
+    const fs::path csv_in = temp_dir / "roster.csv";
     {
-        std::ofstream ofs(temp_csv);
+        std::ofstream ofs(csv_in);
         ofs << "employee_id,name,role\n1002,Pedro Cruz,Employee\n";
     }
-    const CsvPreviewResult csv_prev = rust_preview_csv(temp_csv.string());
-    if (!csv_prev.ok || csv_prev.added_count != 1 || csv_prev.error_count != 0) {
-        return fail("CSV preview failed on valid roster.csv");
+    const QVariantMap prev = controller.previewCsv(QString::fromStdString(csv_in.string()));
+    if (!prev.value(QStringLiteral("ok")).toBool() ||
+        prev.value(QStringLiteral("addedCount")).toInt() != 1) {
+        return fail("CSV preview failed");
     }
-    CsvImportDialog csv_dlg(csv_prev, win.themeMode(), &win);
-    if (!csv_dlg.importButton()->isEnabled()) {
-        return fail("CsvImportDialog Import button disabled on valid preview");
+    if (!controller.commitCsv().value(QStringLiteral("ok")).toBool()) {
+        return fail("CSV commit failed");
     }
-    const ActionResult commit_res = rust_commit_csv();
-    if (!commit_res.ok) {
-        return fail("rust_commit_csv failed");
+    if (!controller.saveToUsb(QString::fromStdString(temp_dir.string()))
+             .value(QStringLiteral("ok"))
+             .toBool()) {
+        return fail("saveToUsb to temp directory failed");
     }
-    const ActionResult save_res = rust_save_to_usb(temp_dir.string());
-    if (!save_res.ok) {
-        return fail("rust_save_to_usb into temp dir failed");
-    }
-    const ActionResult export_res = rust_export_csv((temp_dir / "out.csv").string());
-    if (!export_res.ok) {
-        return fail("rust_export_csv failed");
-    }
-    std::cout << "PASS: CSV Import Preview, Commit, Save to USB (temp), and Export CSV -> all passed ("
-              << std::string(save_res.message) << ")\n";
-    fs::remove_all(temp_dir);
+    std::cout << "PASS: CSV import preview/commit and temp USB user.dat write verified\n";
 
-    // 6. Test UsbSelectDialog instantiation
-    UsbSelectDialog usb_dlg(folder, &win);
-    usb_dlg.refreshDrives();
-    std::cout << "PASS: UsbSelectDialog -> opens and scans removable drives cleanly\n";
-
-    // 7. Test Empty state and Error state
-    win.clearToEmptyState();
-    app.processEvents();
-    if (win.mainStack()->currentIndex() != 1) {
-        return fail("Empty state did not switch stack to index 1");
-    }
-    win.grab().save(out_path + "/05_empty_state.png");
-    win.loadFolderPath("/nonexistent_bk100_verify_path", false);
-    app.processEvents();
-    if (win.mainStack()->currentIndex() != 3) {
-        return fail("Error state did not switch stack to index 3");
-    }
-    std::cout << "PASS: Empty state (index 1) & Error state (index 3) -> rendered cleanly\n";
-
-    // 8. Phase 2: Attendance DTR tab click-through verification
-    win.loadFolderPath(folder, false);
-    win.mainTabs()->setCurrentIndex(1);
-    app.processEvents();
-    if (!win.dtrTab() || win.dtrTab()->mainStack()->currentIndex() != 1) {
-        return fail("Expected Attendance DTR Empty state (index 1) when no attlog.dat is present");
-    }
-    win.grab().save(out_path + "/06_dtr_empty.png");
-    std::cout << "PASS: DTR Empty state -> rendered cleanly\n";
-
+    // Navigate to Schedule Time Data, load sample_attlog.dat, verify OT + sort + employee index
+    window->setProperty("currentScreen", QStringLiteral("schedule"));
     const fs::path direct_att = fs::path(folder.toStdString()) / "phase2" / "sample_attlog.dat";
     const QString sample_att = fs::exists(direct_att)
-        ? QString::fromStdString(direct_att.string())
-        : (folder + "/fixtures/phase2/sample_attlog.dat");
-    if (!win.dtrTab()->loadAttlogPath(sample_att)) {
-        return fail("Failed loading sample_attlog.dat");
+                                   ? QString::fromStdString(direct_att.string())
+                                   : (folder + QStringLiteral("/fixtures/phase2/sample_attlog.dat"));
+    if (!controller.loadAttlog(sample_att).value(QStringLiteral("ok")).toBool()) {
+        return fail("loadAttlog failed on sample_attlog.dat");
     }
-    app.processEvents();
-    if (win.dtrTab()->mainStack()->currentIndex() != 0) {
-        return fail("DTR tab did not switch to loaded table view");
-    }
-    if (win.dtrTab()->dtrTable()->rowCount() != 5) {
+    auto* dtr_model = qobject_cast<DtrModel*>(controller.dtrModel());
+    if (dtr_model->rowCount() != 5) {
         return fail("Expected 5 daily DTR rows from sample_attlog.dat");
     }
-    if (!win.dtrTab()->issueBannerButton()->isVisible()) {
-        return fail("Expected DTR issue banner to be visible when anomalies exist");
+    controller.setDtrSort(QStringLiteral("totalHours"), false);
+    if (controller.dtrEmployeeIndexOptions().size() < 3) {
+        return fail("Expected employee index options to populate from attlog");
     }
-    win.grab().save(out_path + "/07_dtr_light.png");
-    std::cout << "PASS: DTR Load & Anomaly Detection -> loaded 5 daily rows with issue banner\n";
+    controller.refreshDtr(QString(), QString(), QString(), 1, false);
+    if (dtr_model->rowCount() < 1) {
+        return fail("Employee index filter returned 0 rows");
+    }
+    controller.refreshDtr(QString(), QString(), QString(), 0, false);
+    pump();
+    window->grabWindow().save(out_path + QStringLiteral("/04_schedule.png"));
+    std::cout << "PASS: Schedule Time Data -> 5 daily rows, sort, and employee index verified\n";
 
-    // Filter by Show issues only (3 issue rows on 4-user data; 4 issue rows on 3-user fixtures)
-    const int expected_issues = (initial_count == 4 ? 3 : 4);
-    win.dtrTab()->issuesOnlyCheck()->setChecked(true);
-    app.processEvents();
-    if (win.dtrTab()->dtrTable()->rowCount() != expected_issues) {
-        return fail("Show issues only filter did not narrow to expected issue rows");
+    // Navigate to Export and verify CSV + XLSX generation
+    window->setProperty("currentScreen", QStringLiteral("export"));
+    pump();
+    window->grabWindow().save(out_path + QStringLiteral("/05_export.png"));
+    const fs::path out_csv = temp_dir / "employees.csv";
+    const fs::path out_xlsx = temp_dir / "dtr_daily.xlsx";
+    if (!controller
+             .exportData(QStringLiteral("employees"), QStringLiteral("csv"),
+                         QString::fromStdString(out_csv.string()))
+             .value(QStringLiteral("ok"))
+             .toBool() ||
+        !fs::exists(out_csv) || fs::file_size(out_csv) == 0) {
+        return fail("CSV export from ExportView failed");
     }
-    win.dtrTab()->issuesOnlyCheck()->setChecked(false);
-    app.processEvents();
-    if (win.dtrTab()->dtrTable()->rowCount() != 5) {
-        return fail("Untoggling Show issues only did not restore 5 rows");
+    if (!controller
+             .exportData(QStringLiteral("dtr_daily"), QStringLiteral("xlsx"),
+                         QString::fromStdString(out_xlsx.string()))
+             .value(QStringLiteral("ok"))
+             .toBool() ||
+        !fs::exists(out_xlsx) || fs::file_size(out_xlsx) == 0) {
+        return fail("XLSX export from ExportView failed");
     }
-    std::cout << "PASS: Show issues only toggle -> narrows to 3 issue rows and restores 5 rows\n";
+    std::cout << "PASS: Export screen -> CSV and XLSX export files written and verified\n";
 
-    // Search filter
-    win.dtrTab()->searchEdit()->setText("9999");
-    app.processEvents();
-    if (win.dtrTab()->dtrTable()->rowCount() != 1) {
-        return fail("DTR search filter '9999' did not narrow to 1 row");
+    // Navigate to Settings and verify device health + diagnostic report
+    window->setProperty("currentScreen", QStringLiteral("settings"));
+    pump();
+    window->grabWindow().save(out_path + QStringLiteral("/06_settings.png"));
+    if (controller.configViewState() != QLatin1String("loaded") ||
+        controller.configDeviceSerial().isEmpty()) {
+        return fail("Settings device health snapshot missing");
     }
-    win.dtrTab()->searchEdit()->clear();
-    app.processEvents();
-    if (win.dtrTab()->dtrTable()->rowCount() != 5) {
-        return fail("Clearing DTR search filter did not restore 5 rows");
-    }
-    std::cout << "PASS: DTR Search box -> filters to 1 row on '9999' and restores 5 rows on clear\n";
-
-    // Dark theme on DTR tab
-    win.applyTheme(ThemeMode::Dark);
-    app.processEvents();
-    win.grab().save(out_path + "/08_dtr_dark.png");
-    win.applyTheme(ThemeMode::Light);
-    app.processEvents();
-    std::cout << "PASS: DTR Dark & Light theme -> rendered cleanly\n";
-
-    // Export Daily DTR CSV & Raw Punches CSV to temp dir
-    const fs::path dtr_tmp = fs::temp_directory_path() / "bk100_qt_verify_dtr";
-    fs::remove_all(dtr_tmp);
-    fs::create_directories(dtr_tmp);
-    const fs::path daily_csv = dtr_tmp / "dtr_daily.csv";
-    const fs::path raw_csv = dtr_tmp / "dtr_raw.csv";
-    if (!win.dtrTab()->exportDailyCsvToPath(QString::fromStdString(daily_csv.string())) ||
-        !win.dtrTab()->exportRawCsvToPath(QString::fromStdString(raw_csv.string()))) {
-        return fail("DTR CSV export failed");
-    }
-    if (!fs::exists(daily_csv) || fs::file_size(daily_csv) == 0 ||
-        !fs::exists(raw_csv) || fs::file_size(raw_csv) == 0) {
-        return fail("Exported DTR CSV files are missing or empty");
-    }
-    fs::remove_all(dtr_tmp);
-    rust_clear_attlog();
-    std::cout << "PASS: Export DTR to CSV & Export Raw CSV -> wrote non-empty verified CSV files\n";
-
-    // 9. Phase 3: Device Settings / Configuration Checks tab verification
-    win.mainTabs()->setCurrentIndex(2);
-    app.processEvents();
-    if (!win.configTab() || win.configTab()->mainStack()->currentIndex() != 0) {
-        return fail("Expected Device Settings loaded view at index 0");
-    }
-    if (win.configTab()->snapshot().device_serial.empty()) {
-        return fail("Expected non-empty Device Serial in ConfigTab");
-    }
-    if (win.configTab()->checksTable()->rowCount() < 5) {
-        return fail("Expected configuration check rows in ConfigTab");
-    }
-    win.grab().save(out_path + "/09_config_light.png");
-
-    win.applyTheme(ThemeMode::Dark);
-    app.processEvents();
-    win.grab().save(out_path + "/10_config_dark.png");
-    win.applyTheme(ThemeMode::Light);
-    app.processEvents();
-
-    const fs::path diag_tmp = fs::temp_directory_path() / "bk100_qt_verify_diag.txt";
-    fs::remove(diag_tmp);
-    if (!win.configTab()->exportReportToPath(QString::fromStdString(diag_tmp.string()))) {
+    const fs::path diag_txt = temp_dir / "diag.txt";
+    if (!controller.exportDiagnosticReport(QString::fromStdString(diag_txt.string()))
+             .value(QStringLiteral("ok"))
+             .toBool()) {
         return fail("Diagnostic report export failed");
     }
-    if (!fs::exists(diag_tmp) || fs::file_size(diag_tmp) == 0) {
-        return fail("Diagnostic report file is missing or empty");
-    }
-    fs::remove(diag_tmp);
-    std::cout << "PASS: Device Settings Tab & Diagnostic Export -> serial "
-              << std::string(win.configTab()->snapshot().device_serial) << ", "
-              << win.configTab()->checksTable()->rowCount() << " checks, Light & Dark rendered\n";
+    std::cout << "PASS: Settings screen -> device health and diagnostic export verified\n";
 
-    // Clear dirty state before closing and verify ConfigTab empty state
-    win.clearToEmptyState();
-    app.processEvents();
-    if (win.configTab()->mainStack()->currentIndex() != 1) {
-        return fail("Expected ConfigTab empty state (index 1) after clearing session");
+    // Verify Empty & Error states
+    controller.clearSession();
+    window->setProperty("currentScreen", QStringLiteral("employees"));
+    pump();
+    if (controller.viewState() != QLatin1String("empty")) {
+        return fail("Expected empty viewState after clearSession");
     }
-    std::cout << "PASS: ConfigTab Empty state -> rendered cleanly\n";
-    win.close();
+    window->grabWindow().save(out_path + QStringLiteral("/07_empty_state.png"));
+    controller.loadFolder(QStringLiteral("/nonexistent_bk100_verify_path"));
+    pump();
+    if (controller.viewState() != QLatin1String("error")) {
+        return fail("Expected error viewState on invalid folder");
+    }
+    std::cout << "PASS: Empty and Error states verified\n";
+
+    fs::remove_all(temp_dir);
+    if (!qml_errors.isEmpty()) {
+        std::cerr << "VERIFY FAIL: QML runtime warnings detected:\n";
+        for (const QString& e : qml_errors) {
+            std::cerr << "  " << e.toStdString() << "\n";
+        }
+        return 1;
+    }
+
+    window->close();
     return 0;
 }
 

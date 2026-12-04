@@ -1,117 +1,236 @@
-#[cfg(target_os = "windows")]
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-changed=src/bridge.rs");
     println!("cargo:rerun-if-changed=cpp/qt_bridge.h");
     println!("cargo:rerun-if-changed=cpp/qt_bridge.cpp");
-    println!("cargo:rerun-if-changed=cpp/main_window.h");
-    println!("cargo:rerun-if-changed=cpp/main_window.cpp");
-    println!("cargo:rerun-if-changed=cpp/dtr_tab.h");
-    println!("cargo:rerun-if-changed=cpp/dtr_tab.cpp");
-    println!("cargo:rerun-if-changed=cpp/config_tab.h");
-    println!("cargo:rerun-if-changed=cpp/config_tab.cpp");
-    println!("cargo:rerun-if-changed=cpp/dialogs.h");
-    println!("cargo:rerun-if-changed=cpp/dialogs.cpp");
+    println!("cargo:rerun-if-changed=cpp/models.h");
+    println!("cargo:rerun-if-changed=cpp/models.cpp");
+    println!("cargo:rerun-if-changed=cpp/app_controller.h");
+    println!("cargo:rerun-if-changed=cpp/app_controller.cpp");
+    println!("cargo:rerun-if-changed=qml/qml.qrc");
+    println!("cargo:rerun-if-changed=qml/qtquickcontrols2.conf");
+    println!("cargo:rerun-if-changed=qml/Bk100/Theme/qmldir");
+    emit_qml_rerun_watches(Path::new("qml"));
     println!("cargo:rerun-if-env-changed=QT6_DIR");
+
+    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+    let qt_cfg = discover_qt6();
+
+    let moc = find_qt_tool("moc");
+    let rcc = find_qt_tool("rcc");
+
+    let moc_models = out_dir.join("moc_models.cpp");
+    let moc_controller = out_dir.join("moc_app_controller.cpp");
+    let qrc_cpp = out_dir.join("qrc_bk100_qml.cpp");
+
+    run_moc(&moc, &qt_cfg.include_paths, Path::new("cpp/models.h"), &moc_models);
+    run_moc(
+        &moc,
+        &qt_cfg.include_paths,
+        Path::new("cpp/app_controller.h"),
+        &moc_controller,
+    );
+    run_rcc(&rcc, Path::new("qml/qml.qrc"), &qrc_cpp);
 
     let mut build = cxx_build::bridge("src/bridge.rs");
     build
         .file("cpp/qt_bridge.cpp")
-        .file("cpp/main_window.cpp")
-        .file("cpp/dtr_tab.cpp")
-        .file("cpp/config_tab.cpp")
-        .file("cpp/dialogs.cpp")
+        .file("cpp/models.cpp")
+        .file("cpp/app_controller.cpp")
+        .file(&moc_models)
+        .file(&moc_controller)
+        .file(&qrc_cpp)
         .include("cpp")
         .std("c++20");
 
-    let qt_libs = collect_qt6_includes(&mut build);
+    for inc in &qt_cfg.include_paths {
+        build.include(inc);
+    }
+    for (key, val) in &qt_cfg.defines {
+        match val {
+            Some(v) => build.define(key, Some(v.as_str())),
+            None => build.define(key, None),
+        };
+    }
+
     // Compile the C++ static archive before emitting Qt6 link flags so ld resolves symbols left-to-right.
     build.compile("bk100_qt_bridge");
-    emit_qt6_link_flags(qt_libs);
+    emit_qt6_link_flags(qt_cfg);
+}
+
+fn emit_qml_rerun_watches(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            emit_qml_rerun_watches(&path);
+        } else if path.extension().and_then(|s| s.to_str()) == Some("qml") {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+    }
 }
 
 struct QtLinkConfig {
+    include_paths: Vec<PathBuf>,
+    defines: Vec<(String, Option<String>)>,
     lib_dirs: Vec<PathBuf>,
     libs: Vec<String>,
 }
 
-#[cfg(target_os = "windows")]
-fn collect_qt6_includes(build: &mut cc::Build) -> QtLinkConfig {
+fn discover_qt6() -> QtLinkConfig {
+    let modules = [
+        "Qt6Core",
+        "Qt6Gui",
+        "Qt6Widgets",
+        "Qt6Qml",
+        "Qt6Quick",
+        "Qt6QuickControls2",
+    ];
+
+    #[cfg(target_os = "windows")]
     if let Ok(qt_dir) = env::var("QT6_DIR") {
         let qt_root = PathBuf::from(qt_dir);
         let inc = qt_root.join("include");
-        build.include(&inc);
-        build.include(inc.join("QtCore"));
-        build.include(inc.join("QtGui"));
-        build.include(inc.join("QtWidgets"));
-        return QtLinkConfig {
-            lib_dirs: vec![qt_root.join("lib")],
-            libs: vec![
-                "Qt6Widgets".to_string(),
-                "Qt6Gui".to_string(),
-                "Qt6Core".to_string(),
-            ],
-        };
-    }
-
-    if let Some((inc_dir, lib_dir)) = query_qmake6() {
-        build.include(&inc_dir);
-        build.include(inc_dir.join("QtCore"));
-        build.include(inc_dir.join("QtGui"));
-        build.include(inc_dir.join("QtWidgets"));
-        return QtLinkConfig {
-            lib_dirs: vec![lib_dir],
-            libs: vec![
-                "Qt6Widgets".to_string(),
-                "Qt6Gui".to_string(),
-                "Qt6Core".to_string(),
-            ],
-        };
-    }
-
-    panic!("Qt6 not found on Windows. Set QT6_DIR or add qmake6 to PATH.");
-}
-
-#[cfg(not(target_os = "windows"))]
-fn collect_qt6_includes(build: &mut cc::Build) -> QtLinkConfig {
-    if let Ok(lib) = pkg_config::Config::new()
-        .cargo_metadata(false)
-        .probe("Qt6Widgets")
-    {
-        for inc in &lib.include_paths {
-            build.include(inc);
+        let mut include_paths = vec![inc.clone()];
+        for m in &modules {
+            include_paths.push(inc.join(m));
         }
-        for define in &lib.defines {
-            match &define.1 {
-                Some(val) => build.define(&define.0, Some(val.as_str())),
-                None => build.define(&define.0, None),
+        return QtLinkConfig {
+            include_paths,
+            defines: Vec::new(),
+            lib_dirs: vec![qt_root.join("lib")],
+            libs: modules.iter().map(|s| (*s).to_string()).collect(),
+        };
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let mut include_paths = Vec::new();
+        let mut defines = Vec::new();
+        let mut lib_dirs = Vec::new();
+        let mut libs = Vec::new();
+        let mut all_ok = true;
+
+        for module in &modules {
+            match pkg_config::Config::new().cargo_metadata(false).probe(module) {
+                Ok(lib) => {
+                    for p in lib.include_paths {
+                        if !include_paths.contains(&p) {
+                            include_paths.push(p);
+                        }
+                    }
+                    for d in lib.defines {
+                        if !defines.contains(&d) {
+                            defines.push(d);
+                        }
+                    }
+                    for lp in lib.link_paths {
+                        if !lib_dirs.contains(&lp) {
+                            lib_dirs.push(lp);
+                        }
+                    }
+                    for l in lib.libs {
+                        if !libs.contains(&l) {
+                            libs.push(l);
+                        }
+                    }
+                }
+                Err(_) => {
+                    all_ok = false;
+                    break;
+                }
+            }
+        }
+
+        if all_ok {
+            return QtLinkConfig {
+                include_paths,
+                defines,
+                lib_dirs,
+                libs,
             };
         }
-        return QtLinkConfig {
-            lib_dirs: lib.link_paths,
-            libs: lib.libs,
-        };
     }
 
-    if let Some((inc_dir, lib_dir)) = query_qmake6() {
-        build.include(&inc_dir);
-        build.include(inc_dir.join("QtCore"));
-        build.include(inc_dir.join("QtGui"));
-        build.include(inc_dir.join("QtWidgets"));
+    if let Some((inc_dir, lib_dir)) = query_qmake6_dirs() {
+        let mut include_paths = vec![inc_dir.clone()];
+        for m in &modules {
+            include_paths.push(inc_dir.join(m));
+        }
         return QtLinkConfig {
+            include_paths,
+            defines: Vec::new(),
             lib_dirs: vec![lib_dir],
-            libs: vec![
-                "Qt6Widgets".to_string(),
-                "Qt6Gui".to_string(),
-                "Qt6Core".to_string(),
-            ],
+            libs: modules.iter().map(|s| (*s).to_string()).collect(),
         };
     }
 
-    panic!("Qt6Widgets not found via pkg-config or qmake6.");
+    panic!("Qt6 QML modules (Qt6Core, Qt6Gui, Qt6Qml, Qt6Quick, Qt6QuickControls2) not found.");
+}
+
+fn find_qt_tool(tool: &str) -> PathBuf {
+    let exe_name = if cfg!(target_os = "windows") {
+        format!("{tool}.exe")
+    } else {
+        tool.to_string()
+    };
+
+    for prop in ["QT_INSTALL_LIBEXECS", "QT_INSTALL_BINS"] {
+        if let Some(dir) = query_qmake6_var(prop) {
+            let candidate = dir.join(&exe_name);
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+
+    if let Ok(qt_dir) = env::var("QT6_DIR") {
+        for sub in ["bin", "libexec"] {
+            let candidate = PathBuf::from(&qt_dir).join(sub).join(&exe_name);
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+
+    PathBuf::from(exe_name)
+}
+
+fn run_moc(moc: &Path, include_paths: &[PathBuf], header: &Path, output: &Path) {
+    let mut cmd = Command::new(moc);
+    cmd.arg("-Icpp");
+    for inc in include_paths {
+        cmd.arg(format!("-I{}", inc.display()));
+    }
+    cmd.arg(header).arg("-o").arg(output);
+    let status = cmd
+        .status()
+        .unwrap_or_else(|e| panic!("Failed to run moc ({}): {e}", moc.display()));
+    assert!(
+        status.success(),
+        "moc failed on {} with status {status}",
+        header.display()
+    );
+}
+
+fn run_rcc(rcc: &Path, qrc: &Path, output: &Path) {
+    let status = Command::new(rcc)
+        .args(["--name", "bk100_qml"])
+        .arg(qrc)
+        .arg("-o")
+        .arg(output)
+        .status()
+        .unwrap_or_else(|e| panic!("Failed to run rcc ({}): {e}", rcc.display()));
+    assert!(
+        status.success(),
+        "rcc failed on {} with status {status}",
+        qrc.display()
+    );
 }
 
 fn emit_qt6_link_flags(cfg: QtLinkConfig) {
@@ -126,20 +245,22 @@ fn emit_qt6_link_flags(cfg: QtLinkConfig) {
     }
 }
 
-fn query_qmake6() -> Option<(PathBuf, PathBuf)> {
-    let inc_out = Command::new("qmake6")
-        .args(["-query", "QT_INSTALL_HEADERS"])
-        .output()
-        .ok()?;
-    let lib_out = Command::new("qmake6")
-        .args(["-query", "QT_INSTALL_LIBS"])
-        .output()
-        .ok()?;
-    if !inc_out.status.success() || !lib_out.status.success() {
+fn query_qmake6_var(var: &str) -> Option<PathBuf> {
+    let out = Command::new("qmake6").args(["-query", var]).output().ok()?;
+    if !out.status.success() {
         return None;
     }
-    let inc = PathBuf::from(String::from_utf8_lossy(&inc_out.stdout).trim());
-    let lib = PathBuf::from(String::from_utf8_lossy(&lib_out.stdout).trim());
+    let path = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    if path.exists() {
+        Some(path)
+    } else {
+        None
+    }
+}
+
+fn query_qmake6_dirs() -> Option<(PathBuf, PathBuf)> {
+    let inc = query_qmake6_var("QT_INSTALL_HEADERS")?;
+    let lib = query_qmake6_var("QT_INSTALL_LIBS")?;
     if inc.is_dir() && lib.is_dir() {
         Some((inc, lib))
     } else {

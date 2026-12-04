@@ -9,11 +9,13 @@ use bk100_core::attlog::{
     analyze_dtr, export_dtr_daily_csv, export_dtr_raw_csv, DtrIssueSeverity,
 };
 use bk100_core::config::{evaluate_config, export_diagnostic_report, ConfigSeverity};
-use bk100_core::csv_io::{export_roster_csv, CsvRowAction};
+use bk100_core::csv_io::{export_roster_csv, export_roster_csv_template, CsvRowAction};
 use bk100_core::session::AppSession;
 use bk100_core::user_dat::{format_hexdump, role_label, UserRecord};
 use bk100_core::validator::{validate_draft, Severity};
+use bk100_core::xlsx_io::{export_dtr_daily_xlsx, export_dtr_raw_xlsx, export_roster_xlsx};
 use bk100_env::filesystem::detect_usb_drives;
+use bk100_env::paths::local_backup_dir;
 use bk100_env::permissions::EnvSeverity;
 use chrono::NaiveDate;
 
@@ -142,6 +144,7 @@ fn build_snapshot(guard: &AppSession) -> ffi::SessionSnapshot {
                 group: user.group,
                 biometrics: backup.biometrics_summary(user.uid),
                 biometrics_tech: backup.biometrics_technical(user.uid),
+                has_biometrics: backup.has_biometrics(user.uid),
                 status: guard.row_status(idx, user, &findings),
                 has_error,
                 has_warning,
@@ -627,6 +630,53 @@ pub fn rust_export_csv(target_path: &str) -> ffi::ActionResult {
     }
 }
 
+pub fn rust_export_csv_template(target_path: &str) -> ffi::ActionResult {
+    match export_roster_csv_template(Path::new(target_path)) {
+        Ok(()) => ffi::ActionResult {
+            ok: true,
+            message: format!("Saved CSV template to {target_path}."),
+            backup_path: String::new(),
+            saved_path: target_path.to_string(),
+        },
+        Err(err) => ffi::ActionResult {
+            ok: false,
+            message: err.to_string(),
+            backup_path: String::new(),
+            saved_path: String::new(),
+        },
+    }
+}
+
+pub fn rust_export_roster_xlsx(target_path: &str) -> ffi::ActionResult {
+    let guard = session().lock().expect("session lock");
+    let Some(backup) = &guard.backup else {
+        return ffi::ActionResult {
+            ok: false,
+            message: "Load a USB drive or folder before exporting Excel.".to_string(),
+            backup_path: String::new(),
+            saved_path: String::new(),
+        };
+    };
+    match export_roster_xlsx(backup, Path::new(target_path)) {
+        Ok(count) => ffi::ActionResult {
+            ok: true,
+            message: format!("Exported {count} employee(s) to {target_path}."),
+            backup_path: String::new(),
+            saved_path: target_path.to_string(),
+        },
+        Err(err) => ffi::ActionResult {
+            ok: false,
+            message: err.to_string(),
+            backup_path: String::new(),
+            saved_path: String::new(),
+        },
+    }
+}
+
+pub fn rust_local_backup_dir() -> String {
+    local_backup_dir().to_string_lossy().to_string()
+}
+
 pub fn rust_save_to_usb(target_dir: &str) -> ffi::ActionResult {
     let mut guard = session().lock().expect("session lock");
     let target = if target_dir.trim().is_empty() {
@@ -749,6 +799,8 @@ pub fn rust_get_dtr_snapshot(
             am_out: r.am_out.clone(),
             pm_in: r.pm_in.clone(),
             pm_out: r.pm_out.clone(),
+            ot_in: r.ot_in.clone(),
+            ot_out: r.ot_out.clone(),
             total_hours: r.total_hours.clone(),
             punch_count: r.punch_count,
             status: r.status.clone(),
@@ -865,6 +917,83 @@ pub fn rust_export_dtr_raw_csv(
         false,
     );
     match export_dtr_raw_csv(&report.filtered_punches, Path::new(target_path)) {
+        Ok(count) => ffi::ActionResult {
+            ok: true,
+            message: format!("Exported {count} raw punch record(s) to {target_path}."),
+            backup_path: String::new(),
+            saved_path: target_path.to_string(),
+        },
+        Err(err) => ffi::ActionResult {
+            ok: false,
+            message: err.to_string(),
+            backup_path: String::new(),
+            saved_path: String::new(),
+        },
+    }
+}
+
+pub fn rust_export_dtr_daily_xlsx(
+    from_date: &str,
+    to_date: &str,
+    query: &str,
+    issues_only: bool,
+    target_path: &str,
+) -> ffi::ActionResult {
+    let guard = session().lock().expect("session lock");
+    let Some(att) = &guard.attlog else {
+        return ffi::ActionResult {
+            ok: false,
+            message: "Load an attendance log file before exporting Excel.".to_string(),
+            backup_path: String::new(),
+            saved_path: String::new(),
+        };
+    };
+    let report = analyze_dtr(
+        att,
+        parse_optional_date(from_date),
+        parse_optional_date(to_date),
+        query,
+        issues_only,
+    );
+    match export_dtr_daily_xlsx(&report.daily_rows, Path::new(target_path)) {
+        Ok(count) => ffi::ActionResult {
+            ok: true,
+            message: format!("Exported {count} daily DTR row(s) to {target_path}."),
+            backup_path: String::new(),
+            saved_path: target_path.to_string(),
+        },
+        Err(err) => ffi::ActionResult {
+            ok: false,
+            message: err.to_string(),
+            backup_path: String::new(),
+            saved_path: String::new(),
+        },
+    }
+}
+
+pub fn rust_export_dtr_raw_xlsx(
+    from_date: &str,
+    to_date: &str,
+    query: &str,
+    target_path: &str,
+) -> ffi::ActionResult {
+    let guard = session().lock().expect("session lock");
+    let Some(att) = &guard.attlog else {
+        return ffi::ActionResult {
+            ok: false,
+            message: "Load an attendance log file before exporting Excel.".to_string(),
+            backup_path: String::new(),
+            saved_path: String::new(),
+        };
+    };
+    let report = analyze_dtr(
+        att,
+        parse_optional_date(from_date),
+        parse_optional_date(to_date),
+        query,
+        false,
+    );
+    match export_dtr_raw_xlsx(&report.filtered_punches, Path::new(target_path)) {
         Ok(count) => ffi::ActionResult {
             ok: true,
             message: format!("Exported {count} raw punch record(s) to {target_path}."),

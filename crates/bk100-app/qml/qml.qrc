@@ -1,0 +1,23 @@
+<RCC>
+    <qresource prefix="/">
+        <file>qtquickcontrols2.conf</file>
+    </qresource>
+    <qresource prefix="/bk100/qml">
+        <file>Main.qml</file>
+        <file>Bk100/Theme/qmldir</file>
+        <file>Bk100/Theme/Theme.qml</file>
+        <file>Bk100/Theme/TypeScale.qml</file>
+        <file>components/UsbSourceBar.qml</file>
+        <file>components/StatusBanner.qml</file>
+        <file>components/EmptyErrorState.qml</file>
+        <file>components/TechnicalDrawer.qml</file>
+        <file>screens/HomeView.qml</file>
+        <file>screens/EmployeesView.qml</file>
+        <file>screens/ScheduleView.qml</file>
+        <file>screens/ExportView.qml</file>
+        <file>screens/SettingsView.qml</file>
+        <file>dialogs/EmployeeDialog.qml</file>
+        <file>dialogs/CsvImportDialog.qml</file>
+        <file>dialogs/UsbDialog.qml</file>
+    </qresource>
+</RCC>

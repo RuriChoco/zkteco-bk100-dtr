@@ -8,6 +8,7 @@ pub mod csv_io;
 pub mod session;
 pub mod user_dat;
 pub mod validator;
+pub mod xlsx_io;
 
 use thiserror::Error;
 
@@ -312,7 +313,7 @@ mod tests {
         );
         assert!(fs::read_to_string(&daily_csv)
             .unwrap()
-            .contains("date,employee_id,employee_name,am_in,am_out,pm_in,pm_out,total_hours"));
+            .contains("date,employee_id,employee_name,am_in,am_out,pm_in,pm_out,ot_in,ot_out,total_hours"));
         assert!(fs::read_to_string(&raw_csv)
             .unwrap()
             .contains("Face"));
@@ -381,6 +382,79 @@ mod tests {
         let body = fs::read_to_string(&out_txt).unwrap();
         assert!(body.contains("BK100TEST0001"));
         assert!(body.contains("NO_ADMIN_ACCOUNT") || body.contains("No Admin"));
+
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn attlog_handles_explicit_and_six_punch_overtime_and_exports_xlsx() {
+        use crate::attlog::{analyze_dtr, parse_attlog_file};
+        use crate::csv_io::export_roster_csv_template;
+        use crate::xlsx_io::{export_dtr_daily_xlsx, export_dtr_raw_xlsx, export_roster_xlsx};
+
+        let backup = load_usb_folder(&fixtures_dir()).expect("load fixtures");
+        let temp = make_temp_dir("ot_xlsx");
+        let ot_path = temp.join("ot_attlog.dat");
+        // ID 1 uses explicit OT-In (state 4) and OT-Out (state 5).
+        // ID 9999 has 6 regular punches (AM, PM, plus evening OT without OT key).
+        let payload = "\
+1\t2026-12-03 08:00:00\t1\t0\t15\t0\n\
+1\t2026-12-03 12:00:00\t1\t1\t15\t0\n\
+1\t2026-12-03 13:00:00\t1\t0\t15\t0\n\
+1\t2026-12-03 17:00:00\t1\t1\t15\t0\n\
+1\t2026-12-03 17:30:00\t1\t4\t15\t0\n\
+1\t2026-12-03 19:30:00\t1\t5\t15\t0\n\
+9999\t2026-12-03 08:00:00\t1\t0\t1\t0\n\
+9999\t2026-12-03 12:00:00\t1\t1\t1\t0\n\
+9999\t2026-12-03 13:00:00\t1\t0\t1\t0\n\
+9999\t2026-12-03 17:00:00\t1\t1\t1\t0\n\
+9999\t2026-12-03 18:00:00\t1\t0\t1\t0\n\
+9999\t2026-12-03 20:00:00\t1\t1\t1\t0\n";
+        fs::write(&ot_path, payload).unwrap();
+
+        let ds = parse_attlog_file(&ot_path, &backup.users).expect("parse ot attlog");
+        let report = analyze_dtr(&ds, None, None, "", false);
+        assert_eq!(report.daily_rows.len(), 2);
+
+        let r1 = &report.daily_rows[0];
+        assert_eq!(r1.ot_in, "17:30:00");
+        assert_eq!(r1.ot_out, "19:30:00");
+        assert_eq!(r1.total_hours, "10.00");
+        assert!(!r1.has_issue);
+
+        let r2 = &report.daily_rows[1];
+        assert_eq!(r2.ot_in, "18:00:00");
+        assert_eq!(r2.ot_out, "20:00:00");
+        assert_eq!(r2.total_hours, "10.00");
+        assert!(!r2.has_issue);
+
+        let tmpl = temp.join("template.csv");
+        export_roster_csv_template(&tmpl).expect("template csv");
+        assert_eq!(
+            fs::read_to_string(&tmpl).unwrap().trim(),
+            "employee_id,name,role,password,card,group"
+        );
+
+        let roster_xlsx = temp.join("roster.xlsx");
+        let daily_xlsx = temp.join("daily.xlsx");
+        let raw_xlsx = temp.join("raw.xlsx");
+        assert_eq!(export_roster_xlsx(&backup, &roster_xlsx).expect("roster xlsx"), 3);
+        assert_eq!(
+            export_dtr_daily_xlsx(&report.daily_rows, &daily_xlsx).expect("daily xlsx"),
+            2
+        );
+        assert_eq!(
+            export_dtr_raw_xlsx(&report.filtered_punches, &raw_xlsx).expect("raw xlsx"),
+            12
+        );
+
+        for p in [&roster_xlsx, &daily_xlsx, &raw_xlsx] {
+            let bytes = fs::read(p).expect("read xlsx");
+            assert!(bytes.starts_with(b"PK\x03\x04"));
+            let text = String::from_utf8_lossy(&bytes);
+            assert!(text.contains("xl/worksheets/sheet1.xml"));
+            assert!(text.contains("xl/workbook.xml"));
+        }
 
         let _ = fs::remove_dir_all(&temp);
     }

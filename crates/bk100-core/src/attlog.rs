@@ -50,6 +50,8 @@ pub struct DailyDtrRow {
     pub am_out: String,
     pub pm_in: String,
     pub pm_out: String,
+    pub ot_in: String,
+    pub ot_out: String,
     pub total_hours: String,
     pub punch_count: usize,
     pub status: String,
@@ -389,10 +391,9 @@ pub fn analyze_dtr(
             clean_punches.push(p);
         }
 
-        let (am_in, am_out, pm_in, pm_out, total_hours, odd_count) =
-            assign_daily_slots(&clean_punches);
+        let slots = assign_daily_slots(&clean_punches);
 
-        if odd_count {
+        if slots.has_missing_pair {
             status_tags.push("Missing IN/OUT");
             issues.push(DtrIssue {
                 severity: DtrIssueSeverity::Warning,
@@ -419,11 +420,13 @@ pub fn analyze_dtr(
                 date: date_str,
                 employee_id: emp_id,
                 employee_name: emp_name,
-                am_in,
-                am_out,
-                pm_in,
-                pm_out,
-                total_hours,
+                am_in: slots.am_in,
+                am_out: slots.am_out,
+                pm_in: slots.pm_in,
+                pm_out: slots.pm_out,
+                ot_in: slots.ot_in,
+                ot_out: slots.ot_out,
+                total_hours: slots.total_hours,
                 punch_count: day_punches.len(),
                 status,
                 has_issue,
@@ -442,92 +445,139 @@ fn fmt_time(p: &PunchRecord) -> String {
     p.timestamp.format("%H:%M:%S").to_string()
 }
 
-fn assign_daily_slots(
-    punches: &[&PunchRecord],
-) -> (String, String, String, String, String, bool) {
-    let n = punches.len();
-    if n == 0 {
-        return (
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            String::new(),
-            false,
-        );
+struct DailySlots {
+    am_in: String,
+    am_out: String,
+    pm_in: String,
+    pm_out: String,
+    ot_in: String,
+    ot_out: String,
+    total_hours: String,
+    has_missing_pair: bool,
+}
+
+fn assign_daily_slots(punches: &[&PunchRecord]) -> DailySlots {
+    if punches.is_empty() {
+        return DailySlots {
+            am_in: String::new(),
+            am_out: String::new(),
+            pm_in: String::new(),
+            pm_out: String::new(),
+            ot_in: String::new(),
+            ot_out: String::new(),
+            total_hours: String::new(),
+            has_missing_pair: false,
+        };
+    }
+
+    let mut regular_punches: Vec<&PunchRecord> = Vec::new();
+    let mut ot_punches: Vec<&PunchRecord> = Vec::new();
+    for &p in punches {
+        if p.punch_state == 4 || p.punch_state == 5 {
+            ot_punches.push(p);
+        } else {
+            regular_punches.push(p);
+        }
     }
 
     let noon = NaiveTime::from_hms_opt(12, 0, 0).expect("valid noon");
     let one_pm = NaiveTime::from_hms_opt(13, 0, 0).expect("valid 13:00");
 
-    if n % 2 == 1 {
-        let mut am_in = String::new();
-        let mut am_out = String::new();
-        let mut pm_in = String::new();
-        let mut pm_out = String::new();
-        if n >= 1 {
-            am_in = fmt_time(punches[0]);
-        }
-        if n >= 2 {
-            am_out = fmt_time(punches[1]);
-        }
-        if n >= 3 {
-            pm_in = fmt_time(punches[2]);
-        }
-        if n >= 5 {
-            pm_out = fmt_time(punches[n - 1]);
-        }
-        return (am_in, am_out, pm_in, pm_out, String::new(), true);
-    }
+    let mut am_in = String::new();
+    let mut am_out = String::new();
+    let mut pm_in = String::new();
+    let mut pm_out = String::new();
+    let mut ot_in = String::new();
+    let mut ot_out = String::new();
 
-    if n == 2 {
-        let first = punches[0];
-        let second = punches[1];
-        let hours = (second.timestamp - first.timestamp).num_seconds() as f64 / 3600.0;
-        let hours_str = format!("{hours:.2}");
+    let mut reg_secs: i64 = 0;
+    let mut reg_odd = false;
+    let mut ot_secs: i64 = 0;
+    let mut ot_odd = false;
+
+    let rn = regular_punches.len();
+    if rn % 2 == 1 {
+        reg_odd = true;
+        if rn >= 1 {
+            am_in = fmt_time(regular_punches[0]);
+        }
+        if rn >= 2 {
+            am_out = fmt_time(regular_punches[1]);
+        }
+        if rn >= 3 {
+            pm_in = fmt_time(regular_punches[2]);
+        }
+        if rn >= 5 {
+            pm_out = fmt_time(regular_punches[rn - 1]);
+        }
+    } else if rn == 2 {
+        let first = regular_punches[0];
+        let second = regular_punches[1];
+        reg_secs = (second.timestamp - first.timestamp).num_seconds().max(0);
         if second.timestamp.time() < one_pm {
-            return (
-                fmt_time(first),
-                fmt_time(second),
-                String::new(),
-                String::new(),
-                hours_str,
-                false,
-            );
+            am_in = fmt_time(first);
+            am_out = fmt_time(second);
+        } else if first.timestamp.time() >= noon {
+            pm_in = fmt_time(first);
+            pm_out = fmt_time(second);
+        } else {
+            am_in = fmt_time(first);
+            pm_out = fmt_time(second);
         }
-        if first.timestamp.time() >= noon {
-            return (
-                String::new(),
-                String::new(),
-                fmt_time(first),
-                fmt_time(second),
-                hours_str,
-                false,
-            );
+    } else if rn >= 4 {
+        let am_span = (regular_punches[1].timestamp - regular_punches[0].timestamp)
+            .num_seconds()
+            .max(0);
+        let pm_end = if rn == 4 { 3 } else if ot_punches.is_empty() { 3 } else { rn - 1 };
+        let pm_span = (regular_punches[pm_end].timestamp - regular_punches[2].timestamp)
+            .num_seconds()
+            .max(0);
+        reg_secs = am_span + pm_span;
+        am_in = fmt_time(regular_punches[0]);
+        am_out = fmt_time(regular_punches[1]);
+        pm_in = fmt_time(regular_punches[2]);
+        pm_out = fmt_time(regular_punches[pm_end]);
+
+        if rn >= 6 && ot_punches.is_empty() {
+            ot_in = fmt_time(regular_punches[4]);
+            ot_out = fmt_time(regular_punches[rn - 1]);
+            ot_secs = (regular_punches[rn - 1].timestamp - regular_punches[4].timestamp)
+                .num_seconds()
+                .max(0);
         }
-        return (
-            fmt_time(first),
-            String::new(),
-            String::new(),
-            fmt_time(second),
-            hours_str,
-            false,
-        );
     }
 
-    // 4 or more even punches: AM session (0..1) + PM session (2..last).
-    let am_secs = (punches[1].timestamp - punches[0].timestamp).num_seconds();
-    let pm_secs = (punches[n - 1].timestamp - punches[2].timestamp).num_seconds();
-    let total_hours = (am_secs + pm_secs) as f64 / 3600.0;
+    if !ot_punches.is_empty() {
+        let on = ot_punches.len();
+        if on % 2 == 1 {
+            ot_odd = true;
+            ot_in = fmt_time(ot_punches[0]);
+        } else {
+            ot_in = fmt_time(ot_punches[0]);
+            ot_out = fmt_time(ot_punches[on - 1]);
+            ot_secs = (ot_punches[on - 1].timestamp - ot_punches[0].timestamp)
+                .num_seconds()
+                .max(0);
+        }
+    }
 
-    (
-        fmt_time(punches[0]),
-        fmt_time(punches[1]),
-        fmt_time(punches[2]),
-        fmt_time(punches[n - 1]),
-        format!("{total_hours:.2}"),
-        false,
-    )
+    let has_missing_pair = reg_odd || ot_odd;
+    let total_hours = if has_missing_pair {
+        String::new()
+    } else {
+        format!("{:.2}", (reg_secs + ot_secs) as f64 / 3600.0)
+    };
+
+    DailySlots {
+        am_in,
+        am_out,
+        pm_in,
+        pm_out,
+        ot_in,
+        ot_out,
+        total_hours,
+        has_missing_pair,
+    }
 }
 
 /// Export daily DTR summary rows to CSV for HR / payroll review.
@@ -548,6 +598,8 @@ pub fn export_dtr_daily_csv(rows: &[DailyDtrRow], target: &Path) -> Result<usize
             "am_out",
             "pm_in",
             "pm_out",
+            "ot_in",
+            "ot_out",
             "total_hours",
             "punch_count",
             "status",
@@ -564,6 +616,8 @@ pub fn export_dtr_daily_csv(rows: &[DailyDtrRow], target: &Path) -> Result<usize
                 row.am_out.as_str(),
                 row.pm_in.as_str(),
                 row.pm_out.as_str(),
+                row.ot_in.as_str(),
+                row.ot_out.as_str(),
                 row.total_hours.as_str(),
                 &row.punch_count.to_string(),
                 row.status.as_str(),

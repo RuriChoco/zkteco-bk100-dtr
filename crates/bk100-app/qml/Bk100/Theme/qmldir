@@ -1,0 +1,3 @@
+module Bk100.Theme
+singleton Theme 1.0 Theme.qml
+singleton TypeScale 1.0 TypeScale.qml

@@ -346,6 +346,23 @@ pub fn import_roster_csv(
     })
 }
 
+/// Write an empty CSV roster template with the canonical column headers.
+pub fn export_roster_csv_template(target: &Path) -> Result<(), CoreError> {
+    let mut writer = csv::Writer::from_path(target).map_err(|e| {
+        CoreError::Io(format!(
+            "Could not create CSV template '{}': {e}.",
+            target.display()
+        ))
+    })?;
+    writer
+        .write_record(["employee_id", "name", "role", "password", "card", "group"])
+        .map_err(|e| CoreError::Csv(format!("Failed writing CSV template header: {e}")))?;
+    writer
+        .flush()
+        .map_err(|e| CoreError::Io(format!("Failed flushing CSV template: {e}")))?;
+    Ok(())
+}
+
 /// Export the current roster to a clean UTF-8 CSV file for HR records.
 pub fn export_roster_csv(backup: &UsbBackupData, target: &Path) -> Result<usize, CoreError> {
     let mut writer = csv::Writer::from_path(target).map_err(|e| {

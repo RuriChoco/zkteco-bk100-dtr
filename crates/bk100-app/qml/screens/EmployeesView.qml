@@ -9,12 +9,12 @@ Item {
 
     signal selectUsbRequested()
 
-    property int selectedIndex: -1
     property var selectedEmployee: null
     property bool showTechnicalDrawer: false
     property string sortKey: "userId"
     property bool sortAsc: true
 
+    readonly property int selectedCount: appController.employeeModel.selectedCount
     readonly property int colIdWidth: 110
     readonly property int colRoleWidth: 120
     readonly property int colBioWidth: 160
@@ -22,8 +22,9 @@ Item {
     readonly property int colSpacing: 10
 
     function syncSelectedEmployee() {
-        if (selectedIndex >= 0 && selectedIndex < appController.employeeModel.count) {
-            selectedEmployee = appController.employeeModel.rowAt(selectedIndex)
+        if (appController.employeeModel.selectedCount > 0) {
+            const row = appController.employeeModel.firstSelectedRow()
+            selectedEmployee = (row && row.uid !== undefined) ? row : null
         } else {
             selectedEmployee = null
         }
@@ -32,7 +33,7 @@ Item {
     function openEmployeeModal(isEdit) {
         if (isEdit) {
             syncSelectedEmployee()
-            if (!selectedEmployee) {
+            if (!selectedEmployee || appController.employeeModel.selectedCount !== 1) {
                 return
             }
             empDialogLoader.isEditMode = true
@@ -57,19 +58,45 @@ Item {
     }
 
     function requestRemoveSelected() {
-        syncSelectedEmployee()
-        if (!selectedEmployee) {
+        const uids = appController.employeeModel.selectedUids()
+        if (!uids || uids.length === 0) {
             return
         }
-        if (selectedEmployee.hasBiometrics) {
-            removeConfirmDialog.targetUid = selectedEmployee.uid
-            removeConfirmDialog.targetName = selectedEmployee.name
-            removeConfirmDialog.targetBio = selectedEmployee.biometrics
+        const bioCount = appController.employeeModel.selectedBiometricCount()
+        if (bioCount > 0) {
+            syncSelectedEmployee()
+            removeConfirmDialog.targetUids = uids
+            removeConfirmDialog.totalSelected = uids.length
+            removeConfirmDialog.biometricSelected = bioCount
+            removeConfirmDialog.singleName = (uids.length === 1 && selectedEmployee)
+                                             ? selectedEmployee.name
+                                             : ""
+            removeConfirmDialog.singleBio = (uids.length === 1 && selectedEmployee)
+                                            ? selectedEmployee.biometrics
+                                            : ""
             removeConfirmDialog.open()
         } else {
-            appController.removeEmployee(selectedEmployee.uid)
-            selectedIndex = -1
+            if (uids.length === 1) {
+                appController.removeEmployee(uids[0])
+            } else {
+                appController.removeEmployees(uids)
+            }
+            appController.employeeModel.clearSelection()
             syncSelectedEmployee()
+        }
+    }
+
+    function saveEmployeeDatabase() {
+        if (appController.folderPath.length === 0) {
+            const dest = appController.pickFolder(
+                qsTr("Select USB Drive Root to Save New user.dat"),
+                ""
+            )
+            if (dest.length > 0) {
+                appController.saveToUsb(dest)
+            }
+        } else {
+            appController.saveToUsb("")
         }
     }
 
@@ -100,6 +127,33 @@ Item {
     }
 
     Shortcut {
+        sequence: "Ctrl+A"
+        enabled: root.visible && appController.viewState === "loaded" && !searchField.activeFocus
+        onActivated: {
+            appController.employeeModel.selectAll()
+            root.syncSelectedEmployee()
+        }
+    }
+
+    Shortcut {
+        sequence: "Delete"
+        enabled: root.visible
+                 && appController.viewState === "loaded"
+                 && !searchField.activeFocus
+                 && root.selectedCount > 0
+        onActivated: root.requestRemoveSelected()
+    }
+
+    Shortcut {
+        sequence: "Escape"
+        enabled: root.visible && appController.viewState === "loaded" && root.selectedCount > 0
+        onActivated: {
+            appController.employeeModel.clearSelection()
+            root.syncSelectedEmployee()
+        }
+    }
+
+    Shortcut {
         sequence: "Ctrl+D"
         enabled: root.visible && appController.viewState === "loaded"
         onActivated: root.showTechnicalDrawer = !root.showTechnicalDrawer
@@ -114,9 +168,13 @@ Item {
     Connections {
         target: appController
         function onSessionChanged() {
-            if (root.selectedIndex >= appController.employeeModel.count) {
-                root.selectedIndex = -1
-            }
+            root.syncSelectedEmployee()
+        }
+    }
+
+    Connections {
+        target: appController.employeeModel
+        function onSelectionChanged() {
             root.syncSelectedEmployee()
         }
     }
@@ -131,11 +189,19 @@ Item {
                : qsTr("No USB drive loaded")
         description: appController.viewState === "error"
                      ? appController.errorMessage
-                     : qsTr("Plug in your BK100 Pro USB flash drive and click Select USB Drive to manage employee records.")
+                     : qsTr("Plug in your BK100 Pro USB flash drive and click Select USB Drive, or start a brand-new user.dat file from the BK100 Pro template.")
         actionLabel: qsTr("Select USB Drive...")
-        secondaryLabel: appController.viewState === "error" ? qsTr("Retry") : ""
+        secondaryLabel: appController.viewState === "error"
+                        ? qsTr("Retry")
+                        : qsTr("Create New user.dat")
         onPrimaryClicked: root.selectUsbRequested()
-        onSecondaryClicked: appController.reloadFolder()
+        onSecondaryClicked: {
+            if (appController.viewState === "error") {
+                appController.reloadFolder()
+            } else {
+                appController.createNewUserDat("")
+            }
+        }
     }
 
     // Loaded Employee Workspace
@@ -158,7 +224,7 @@ Item {
             }
 
             Button {
-                enabled: root.selectedEmployee !== null
+                enabled: root.selectedCount === 1
                 text: qsTr("Edit")
                 icon.name: "document-properties"
                 font.pointSize: TypeScale.body
@@ -166,8 +232,10 @@ Item {
             }
 
             Button {
-                enabled: root.selectedEmployee !== null
-                text: qsTr("Remove")
+                enabled: root.selectedCount > 0
+                text: root.selectedCount > 1
+                      ? qsTr("Remove (%1)").arg(root.selectedCount)
+                      : qsTr("Remove")
                 icon.name: "list-remove"
                 font.pointSize: TypeScale.body
                 onClicked: root.requestRemoveSelected()
@@ -199,7 +267,6 @@ Item {
                 font.pointSize: TypeScale.body
                 onTextChanged: {
                     appController.setEmployeeSearch(text)
-                    root.selectedIndex = -1
                     root.syncSelectedEmployee()
                 }
             }
@@ -219,7 +286,7 @@ Item {
                 text: qsTr("Save to USB Drive")
                 icon.name: "document-save"
                 font.pointSize: TypeScale.body
-                onClicked: appController.saveToUsb("")
+                onClicked: root.saveEmployeeDatabase()
             }
         }
 
@@ -235,8 +302,7 @@ Item {
                 const uid = appController.findingModel.firstProblemUid()
                 const idx = appController.employeeModel.indexOfUid(uid)
                 if (idx >= 0) {
-                    root.selectedIndex = idx
-                    empList.currentIndex = idx
+                    appController.employeeModel.selectSingle(idx)
                     empList.positionViewAtIndex(idx, ListView.Center)
                     root.syncSelectedEmployee()
                 }
@@ -325,7 +391,9 @@ Item {
                     Label {
                         anchors.centerIn: parent
                         visible: empList.count === 0
-                        text: qsTr("No employees match your search.")
+                        text: searchField.text.trim().length > 0
+                              ? qsTr("No employees match your search.")
+                              : qsTr("No employee records yet. Click Add Employee or Import CSV to populate this user.dat file.")
                         font.pointSize: TypeScale.body
                         color: root.palette.placeholderText
                     }
@@ -338,7 +406,7 @@ Item {
                         reuseItems: true
                         keyNavigationEnabled: true
                         activeFocusOnTab: true
-                        currentIndex: root.selectedIndex
+                        currentIndex: appController.employeeModel.activeIndex
                         model: appController.employeeModel
                         Accessible.role: Accessible.Table
                         Accessible.name: qsTr("Employee Staff Table")
@@ -346,6 +414,8 @@ Item {
                         ScrollBar.vertical: ScrollBar {}
 
                         delegate: ItemDelegate {
+                            id: rowDelegate
+
                             required property int index
                             required property int uid
                             required property string userId
@@ -355,20 +425,36 @@ Item {
                             required property string status
                             required property bool hasError
                             required property bool hasWarning
+                            required property bool isSelected
 
                             width: ListView.view.width
                             leftPadding: 6
                             rightPadding: 16
-                            highlighted: ListView.isCurrentItem
-                            onClicked: {
-                                root.selectedIndex = index
-                                empList.currentIndex = index
-                                root.syncSelectedEmployee()
-                            }
-                            onDoubleClicked: {
-                                root.selectedIndex = index
-                                empList.currentIndex = index
-                                root.openEmployeeModal(true)
+                            highlighted: isSelected
+
+                            MouseArea {
+                                anchors.fill: parent
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                onClicked: function(mouse) {
+                                    empList.forceActiveFocus()
+                                    if (mouse.button === Qt.RightButton) {
+                                        appController.employeeModel.ensureRowSelected(rowDelegate.index)
+                                        rowContextMenu.popup()
+                                    } else if (mouse.modifiers & Qt.ShiftModifier) {
+                                        appController.employeeModel.selectRange(rowDelegate.index)
+                                    } else if (mouse.modifiers & Qt.ControlModifier) {
+                                        appController.employeeModel.toggleSelect(rowDelegate.index)
+                                    } else {
+                                        appController.employeeModel.selectSingle(rowDelegate.index)
+                                    }
+                                    root.syncSelectedEmployee()
+                                }
+                                onDoubleClicked: function(mouse) {
+                                    if (mouse.button === Qt.LeftButton) {
+                                        appController.employeeModel.selectSingle(rowDelegate.index)
+                                        root.openEmployeeModal(true)
+                                    }
+                                }
                             }
 
                             contentItem: RowLayout {
@@ -411,6 +497,31 @@ Item {
                         }
                     }
                 }
+
+                // Compact multi-selection status footer when multiple rows are selected
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 6
+                    Layout.rightMargin: 6
+                    visible: root.selectedCount > 1
+
+                    Label {
+                        text: qsTr("%1 of %2 employees selected (Ctrl+Click, Shift+Click, Ctrl+A, or right-click for actions)")
+                              .arg(root.selectedCount)
+                              .arg(appController.employeeModel.count)
+                        font.pointSize: TypeScale.caption
+                        color: root.palette.placeholderText
+                    }
+
+                    Item { Layout.fillWidth: true; Accessible.ignored: true }
+
+                    Button {
+                        flat: true
+                        text: qsTr("Clear Selection")
+                        font.pointSize: TypeScale.caption
+                        onClicked: appController.employeeModel.clearSelection()
+                    }
+                }
             }
         }
 
@@ -419,6 +530,59 @@ Item {
             Layout.fillWidth: true
             visible: root.showTechnicalDrawer
             selectedEmployee: root.selectedEmployee
+        }
+    }
+
+    // Right-click context menu for Employee rows
+    Menu {
+        id: rowContextMenu
+
+        MenuItem {
+            text: qsTr("Add Employee")
+            icon.name: "list-add"
+            onTriggered: root.openEmployeeModal(false)
+        }
+
+        MenuItem {
+            enabled: root.selectedCount === 1
+            text: qsTr("Edit Employee")
+            icon.name: "document-properties"
+            onTriggered: root.openEmployeeModal(true)
+        }
+
+        MenuItem {
+            enabled: root.selectedCount > 0
+            text: root.selectedCount > 1
+                  ? qsTr("Remove Selected (%1)").arg(root.selectedCount)
+                  : qsTr("Remove Employee")
+            icon.name: "list-remove"
+            onTriggered: root.requestRemoveSelected()
+        }
+
+        MenuSeparator {}
+
+        MenuItem {
+            enabled: appController.employeeModel.count > 0
+            text: qsTr("Select All")
+            icon.name: "edit-select-all"
+            onTriggered: appController.employeeModel.selectAll()
+        }
+
+        MenuItem {
+            enabled: root.selectedCount > 0
+            text: qsTr("Clear Selection")
+            onTriggered: appController.employeeModel.clearSelection()
+        }
+
+        MenuSeparator {}
+
+        MenuItem {
+            enabled: root.selectedCount > 0
+            text: root.selectedCount > 1
+                  ? qsTr("Copy Employee IDs (%1)").arg(root.selectedCount)
+                  : qsTr("Copy Employee ID")
+            icon.name: "edit-copy"
+            onTriggered: appController.copyToClipboard(appController.employeeModel.selectedUserIdsText())
         }
     }
 
@@ -484,7 +648,7 @@ Item {
             target: csvDialogLoader.item
             ignoreUnknownSignals: true
             function onImported() {
-                root.selectedIndex = -1
+                appController.employeeModel.clearSelection()
                 root.syncSelectedEmployee()
             }
             function onClosed() {
@@ -497,11 +661,15 @@ Item {
         id: removeConfirmDialog
         parent: Overlay.overlay
 
-        property int targetUid: 0
-        property string targetName: ""
-        property string targetBio: ""
+        property var targetUids: []
+        property int totalSelected: 0
+        property int biometricSelected: 0
+        property string singleName: ""
+        property string singleBio: ""
 
-        title: qsTr("Remove Enrolled Employee?")
+        title: totalSelected > 1
+               ? qsTr("Remove %1 Selected Employees?").arg(totalSelected)
+               : qsTr("Remove Enrolled Employee?")
         modal: true
         anchors.centerIn: parent
         width: 440
@@ -509,16 +677,24 @@ Item {
         standardButtons: Dialog.Yes | Dialog.No
 
         contentItem: Label {
-            text: qsTr("%1 has enrolled biometrics (%2) stored on the BK100 Pro. Removing this employee will unlink those templates. You can still Undo before saving to USB.")
-                  .arg(removeConfirmDialog.targetName.length > 0 ? removeConfirmDialog.targetName : qsTr("This employee"))
-                  .arg(removeConfirmDialog.targetBio)
+            text: removeConfirmDialog.totalSelected > 1
+                  ? qsTr("%1 of %2 selected employees have enrolled biometrics stored on the BK100 Pro. Removing them will unlink those templates. You can still Undo before saving to USB.")
+                    .arg(removeConfirmDialog.biometricSelected)
+                    .arg(removeConfirmDialog.totalSelected)
+                  : qsTr("%1 has enrolled biometrics (%2) stored on the BK100 Pro. Removing this employee will unlink those templates. You can still Undo before saving to USB.")
+                    .arg(removeConfirmDialog.singleName.length > 0 ? removeConfirmDialog.singleName : qsTr("This employee"))
+                    .arg(removeConfirmDialog.singleBio)
             font.pointSize: TypeScale.body
             wrapMode: Text.WordWrap
         }
 
         onAccepted: {
-            appController.removeEmployee(targetUid)
-            root.selectedIndex = -1
+            if (targetUids.length === 1) {
+                appController.removeEmployee(targetUids[0])
+            } else if (targetUids.length > 1) {
+                appController.removeEmployees(targetUids)
+            }
+            appController.employeeModel.clearSelection()
             root.syncSelectedEmployee()
         }
     }

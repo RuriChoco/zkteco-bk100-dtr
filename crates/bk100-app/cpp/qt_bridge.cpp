@@ -228,7 +228,7 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
         return fail("addEmployee failed");
     }
     if (!controller.editEmployee(added_uid, QStringLiteral("1001"), QStringLiteral("Maria Santos II"),
-                                 2, QStringLiteral("4321"), QString(), 1)
+                                 14, QStringLiteral("4321"), QString(), 1)
              .value(QStringLiteral("ok"))
              .toBool()) {
         return fail("editEmployee failed");
@@ -240,7 +240,29 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
         emp_model->rowCount() != initial_emp_count + 1) {
         return fail("Undo did not restore removed employee");
     }
-    std::cout << "PASS: Employee Add/Edit/Remove/Undo + duplicate conflict guard verified\n";
+    // Verify multi-selection (selectAll, toggleSelect, bulk removeEmployees, Undo)
+    emp_model->selectAll();
+    if (emp_model->selectedCount() != emp_model->rowCount()) {
+        return fail("selectAll did not select all visible employees");
+    }
+    emp_model->toggleSelect(0);
+    if (emp_model->selectedCount() != emp_model->rowCount() - 1) {
+        return fail("toggleSelect did not deselect row 0");
+    }
+    emp_model->selectRange(1);
+    const int before_bulk = emp_model->rowCount();
+    const QVariantList sel_uids = emp_model->selectedUids();
+    if (sel_uids.size() < 2 ||
+        !controller.removeEmployees(sel_uids).value(QStringLiteral("ok")).toBool() ||
+        emp_model->rowCount() != before_bulk - sel_uids.size()) {
+        return fail("Bulk removeEmployees failed");
+    }
+    if (!controller.undo().value(QStringLiteral("ok")).toBool() ||
+        emp_model->rowCount() != before_bulk) {
+        return fail("Undo did not restore bulk-removed employees");
+    }
+    emp_model->clearSelection();
+    std::cout << "PASS: Employee Add/Edit(Super Admin)/Multi-Select/Bulk Remove/Undo verified\n";
 
     // CSV preview + commit + temp USB save
     namespace fs = std::filesystem;
@@ -300,6 +322,8 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
     window->grabWindow().save(out_path + QStringLiteral("/05_export.png"));
     const fs::path out_csv = temp_dir / "employees.csv";
     const fs::path out_xlsx = temp_dir / "dtr_daily.xlsx";
+    const fs::path out_dpwh = temp_dir / "dpwh_official_dtr.xlsx";
+    const fs::path out_xls_tmpl = temp_dir / "blank_dtr.xls";
     if (!controller
              .exportData(QStringLiteral("employees"), QStringLiteral("csv"),
                          QString::fromStdString(out_csv.string()))
@@ -316,7 +340,27 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
         !fs::exists(out_xlsx) || fs::file_size(out_xlsx) == 0) {
         return fail("XLSX export from ExportView failed");
     }
-    std::cout << "PASS: Export screen -> CSV and XLSX export files written and verified\n";
+    if (!controller
+             .exportData(QStringLiteral("dpwh_dtr"), QStringLiteral("xlsx"),
+                         QString::fromStdString(out_dpwh.string()))
+             .value(QStringLiteral("ok"))
+             .toBool() ||
+        !fs::exists(out_dpwh) || fs::file_size(out_dpwh) == 0) {
+        return fail("DPWH official DTR XLSX export failed");
+    }
+    if (!controller
+             .exportDpwhTemplateXls(QString::fromStdString(out_xls_tmpl.string()))
+             .value(QStringLiteral("ok"))
+             .toBool() ||
+        !fs::exists(out_xls_tmpl) || fs::file_size(out_xls_tmpl) != 112640) {
+        return fail("Embedded DPWH blank template (.xls) export failed");
+    }
+    // Copy sample generated DPWH DTR into out_path for visual inspection
+    fs::copy_file(
+        out_dpwh,
+        fs::path(out_path.toStdString()) / "sample_dpwh_dtr.xlsx",
+        fs::copy_options::overwrite_existing);
+    std::cout << "PASS: Export screen -> CSV, XLSX, DPWH Official DTR, and embedded dtr.xls verified\n";
 
     // Navigate to Settings and verify device health + diagnostic report
     window->setProperty("currentScreen", QStringLiteral("settings"));
@@ -333,6 +377,28 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
         return fail("Diagnostic report export failed");
     }
     std::cout << "PASS: Settings screen -> device health and diagnostic export verified\n";
+
+    // Verify Create New user.dat workflow from template
+    const fs::path new_db_dir = temp_dir / "new_usb";
+    fs::create_directories(new_db_dir);
+    if (!controller.createNewUserDat(QString()).value(QStringLiteral("ok")).toBool() ||
+        !controller.isNewDatabase() || emp_model->rowCount() != 0) {
+        return fail("createNewUserDat failed");
+    }
+    if (!controller
+             .addEmployee(1, QStringLiteral("100"), QStringLiteral("New Staff"), 0, QString(),
+                          QString(), 1)
+             .value(QStringLiteral("ok"))
+             .toBool()) {
+        return fail("addEmployee on new user.dat failed");
+    }
+    if (!controller.saveToUsb(QString::fromStdString(new_db_dir.string()))
+             .value(QStringLiteral("ok"))
+             .toBool() ||
+        !fs::exists(new_db_dir / "user.dat") || fs::file_size(new_db_dir / "user.dat") != 72) {
+        return fail("Saving newly created user.dat failed");
+    }
+    std::cout << "PASS: Create New user.dat from template + save verified (72 bytes)\n";
 
     // Verify Empty & Error states
     controller.clearSession();

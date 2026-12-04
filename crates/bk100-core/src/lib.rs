@@ -5,8 +5,11 @@ pub mod backup_meta;
 pub mod biometrics;
 pub mod config;
 pub mod csv_io;
+pub mod dpwh_dtr;
+pub mod dpwh_dtr_assets;
 pub mod session;
 pub mod user_dat;
+pub mod user_template;
 pub mod validator;
 pub mod xlsx_io;
 
@@ -189,7 +192,7 @@ mod tests {
         // UTF-8 BOM + CRLF from Windows Excel: updates ID 1 (keeps uid=3!) and adds ID 1002.
         let mut csv_bytes = vec![0xEF, 0xBB, 0xBF];
         csv_bytes.extend_from_slice(
-            b"employee_id,name,role,password\r\n1,D Updated,Admin,5678\r\n1002,Ana Reyes,Employee,\r\n",
+            b"employee_id,name,role,password\r\n1,D Updated,Super Admin,5678\r\n1002,Ana Reyes,Employee,\r\n",
         );
         fs::write(&csv_path, csv_bytes).expect("write csv");
 
@@ -215,7 +218,7 @@ mod tests {
         assert_eq!(users.len(), 4);
         assert_eq!(users[2].uid, 3);
         assert_eq!(users[2].name, "D Updated");
-        assert_eq!(users[2].privilege, 6);
+        assert_eq!(users[2].privilege, 14);
 
         let exported_csv = temp.join("exported.csv");
         let exported_count =
@@ -353,7 +356,7 @@ mod tests {
         assert_eq!(report.capacity.fp_count, 3);
         assert_eq!(report.capacity.face_users, 2);
         assert_eq!(report.roles.employees, 3);
-        assert_eq!(report.roles.admins + report.roles.super_admins, 0);
+        assert_eq!(report.roles.super_admins, 0);
         assert!(report.checks.iter().any(|c| c.code == "BACKUP_ARCHIVE_OK"));
         assert!(report.checks.iter().any(|c| c.code == "NO_ADMIN_ACCOUNT"));
         assert!(report.checks.iter().any(|c| c.code == "UNNAMED_EMPLOYEES"));
@@ -381,7 +384,7 @@ mod tests {
         export_diagnostic_report(&report, "/tmp/bk100", &out_txt).expect("export diag");
         let body = fs::read_to_string(&out_txt).unwrap();
         assert!(body.contains("BK100TEST0001"));
-        assert!(body.contains("NO_ADMIN_ACCOUNT") || body.contains("No Admin"));
+        assert!(body.contains("NO_ADMIN_ACCOUNT") || body.contains("No Super Admin"));
 
         let _ = fs::remove_dir_all(&temp);
     }
@@ -455,6 +458,116 @@ mod tests {
             assert!(text.contains("xl/worksheets/sheet1.xml"));
             assert!(text.contains("xl/workbook.xml"));
         }
+
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn structured_user_template_creates_new_user_dat_and_bulk_remove_undoes_cleanly() {
+        use crate::user_dat::{PRIVILEGE_EMPLOYEE, PRIVILEGE_SUPER_ADMIN};
+        use crate::user_template::{
+            schema_total_bytes, UserDatTemplate, USER_DAT_TEMPLATE_JSON,
+        };
+
+        assert_eq!(schema_total_bytes(), USER_RECORD_SIZE);
+        assert!(USER_DAT_TEMPLATE_JSON.contains("<HB8s24sIB8s24s"));
+
+        // Reconstruct fixtures/user.dat from UserDatTemplate and assert bit-for-bit parity.
+        let mut tmpl = UserDatTemplate::blank();
+        tmpl.push_employee("9999", "", PRIVILEGE_EMPLOYEE, "", 0).unwrap();
+        tmpl.push_employee("8888", "", PRIVILEGE_EMPLOYEE, "", 0).unwrap();
+        tmpl.push_employee("1", "Sample User", PRIVILEGE_EMPLOYEE, "", 0).unwrap();
+        let built = tmpl.to_bytes().expect("serialize template");
+        let fixture = fs::read(fixtures_dir().join("user.dat")).expect("read fixture");
+        assert_eq!(built, fixture);
+
+        // Start a brand-new database in AppSession, add 3 users, bulk-remove 2, undo, and save.
+        let temp = make_temp_dir("new_user_dat");
+        let mut session = AppSession::new();
+        session.create_new_database(None).expect("create blank db");
+        assert!(session.is_new_database);
+        assert_eq!(session.backup.as_ref().unwrap().users.len(), 0);
+
+        session
+            .add_user(UserDatTemplate::new_record(1, "101", "Alice Cruz", PRIVILEGE_SUPER_ADMIN))
+            .unwrap();
+        session
+            .add_user(UserDatTemplate::new_record(2, "102", "Bob Reyes", PRIVILEGE_EMPLOYEE))
+            .unwrap();
+        session
+            .add_user(UserDatTemplate::new_record(3, "103", "Cara Lim", PRIVILEGE_EMPLOYEE))
+            .unwrap();
+        assert_eq!(session.backup.as_ref().unwrap().users.len(), 3);
+
+        let removed = session.remove_users(&[2, 3]).expect("bulk remove");
+        assert_eq!(removed, 2);
+        assert_eq!(session.backup.as_ref().unwrap().users.len(), 1);
+        assert!(session.undo());
+        assert_eq!(session.backup.as_ref().unwrap().users.len(), 3);
+
+        let report = session.save_to_usb(Some(&temp)).expect("save new user.dat");
+        assert_eq!(report.record_count, 3);
+        assert_eq!(report.byte_len, 3 * USER_RECORD_SIZE);
+        assert!(!session.is_new_database);
+        assert!(!session.is_dirty());
+
+        let (reloaded, warns) = parse_user_dat(&temp.join("user.dat")).expect("reparse");
+        assert!(warns.is_empty());
+        assert_eq!(reloaded[0].privilege, PRIVILEGE_SUPER_ADMIN);
+        assert_eq!(reloaded[1].privilege, PRIVILEGE_EMPLOYEE);
+
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn embedded_dpwh_dtr_base64_matches_asset_and_generates_compliant_xlsx() {
+        use crate::attlog::{analyze_dtr, parse_attlog_file};
+        use crate::dpwh_dtr::{
+            compute_dpwh_undertime_minutes, embedded_dpwh_seal_png, embedded_dtr_template_xls,
+            export_dpwh_dtr_xlsx, export_dpwh_template_xls,
+        };
+        use chrono::NaiveDate;
+
+        // Verify Base64-embedded dtr.xls matches assets/xlsx/dtr.xls bit-for-bit.
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
+        let disk_xls = fs::read(repo_root.join("assets").join("xlsx").join("dtr.xls"))
+            .expect("read assets/xlsx/dtr.xls");
+        let decoded_xls = embedded_dtr_template_xls().expect("decode base64 dtr.xls");
+        assert_eq!(decoded_xls, disk_xls);
+
+        let seal_png = embedded_dpwh_seal_png().expect("decode base64 dpwh seal");
+        assert!(seal_png.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        // Verify undertime math against 08:00-12:00 / 13:00-17:00 on a weekday.
+        let backup = load_usb_folder(&fixtures_dir()).expect("load fixtures");
+        let sample_path = fixtures_dir().join("phase2").join("sample_attlog.dat");
+        let ds = parse_attlog_file(&sample_path, &backup.users).expect("parse sample");
+        let rep = analyze_dtr(&ds, None, None, "", false);
+
+        let tuesday = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        assert_eq!(compute_dpwh_undertime_minutes(tuesday, &rep.daily_rows[0]), 0);
+
+        let temp = make_temp_dir("dpwh_dtr");
+        let out_xls = temp.join("blank_dtr.xls");
+        let written_xls = export_dpwh_template_xls(&out_xls).expect("export blank dtr.xls");
+        assert_eq!(written_xls, disk_xls.len());
+        assert_eq!(fs::read(&out_xls).unwrap(), disk_xls);
+
+        let out_dpwh = temp.join("dpwh_dtr.xlsx");
+        let sheets = export_dpwh_dtr_xlsx(&rep.daily_rows, &out_dpwh).expect("export dpwh xlsx");
+        assert_eq!(sheets, 5);
+        let xlsx_bytes = fs::read(&out_dpwh).expect("read dpwh xlsx");
+        assert!(xlsx_bytes.starts_with(b"PK\x03\x04"));
+        let text = String::from_utf8_lossy(&xlsx_bytes);
+        assert!(text.contains("DEPARTMENT OF PUBLIC WORKS AND HIGHWAYS"));
+        assert!(text.contains("DAILY TIME RECORD"));
+        assert!(text.contains("TOTAL UNDERTIME"));
+        assert!(text.contains("xl/media/image1.png"));
+        assert!(text.contains("xl/worksheets/sheet5.xml"));
 
         let _ = fs::remove_dir_all(&temp);
     }

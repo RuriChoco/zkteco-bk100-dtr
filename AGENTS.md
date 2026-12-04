@@ -103,7 +103,7 @@ These invariants were verified on physical hardware (`ZKTeco BK100 Pro`, `S/N BF
 
 1. **Exact 72-byte `user.dat` layout (`<HB8s24sIB8s24s`):**
    - `0x00..0x02`: `PIN` (`u16` LE) internal sequential UID (`1..65535`).
-   - `0x02..0x03`: `Privilege` (`u8`: `0` User, `2` Enroller, `6` Admin, `14` Super Admin).
+   - `0x02..0x03`: `Privilege` (`u8`: `0` Employee / User Mode, `14` Super Admin).
    - `0x03..0x0B`: `Password` (8 bytes ASCII, null-padded; full 8-digit passcodes verified working on hardware).
    - `0x0B..0x23`: `Name` (24 bytes, max 23 UTF-8 bytes + trailing `\0`).
    - `0x23..0x27`: `Card` (`u32` LE, `0` if unused).

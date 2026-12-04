@@ -49,10 +49,8 @@ pub struct CapacitySummary {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoleSummary {
     pub employees: usize,
-    pub enrollers: usize,
-    pub admins: usize,
     pub super_admins: usize,
-    pub custom_roles: usize,
+    pub other_roles: usize,
     pub unnamed_count: usize,
     pub non_default_group_count: usize,
     pub custom_timezone_count: usize,
@@ -286,12 +284,10 @@ pub fn evaluate_config(
         check_capacity(&mut checks, "Attendance log records", logs, BK100_MAX_LOGS, "CAP_LOGS");
     }
 
-    // 4. Admin coverage and unnamed employee checks
+    // 4. Super Admin coverage and unnamed employee checks
     let mut employees = 0usize;
-    let mut enrollers = 0usize;
-    let mut admins = 0usize;
     let mut super_admins = 0usize;
-    let mut custom_roles = 0usize;
+    let mut other_roles = 0usize;
     let mut unnamed_ids = Vec::new();
     let mut non_default_group_ids = Vec::new();
     let mut custom_tz_ids = Vec::new();
@@ -299,10 +295,8 @@ pub fn evaluate_config(
     for user in &backup.users {
         match user.privilege {
             0 => employees += 1,
-            2 => enrollers += 1,
-            6 => admins += 1,
             14 => super_admins += 1,
-            _ => custom_roles += 1,
+            _ => other_roles += 1,
         }
         if user.name.trim().is_empty() {
             unnamed_ids.push(user.user_id.clone());
@@ -317,39 +311,36 @@ pub fn evaluate_config(
 
     let roles = RoleSummary {
         employees,
-        enrollers,
-        admins,
         super_admins,
-        custom_roles,
+        other_roles,
         unnamed_count: unnamed_ids.len(),
         non_default_group_count: non_default_group_ids.len(),
         custom_timezone_count: custom_tz_ids.len(),
     };
 
-    let total_admins = admins + super_admins;
-    if total_admins == 0 {
+    if super_admins == 0 {
         checks.push(ConfigCheckItem {
             severity: ConfigSeverity::Warning,
             category: "Security".to_string(),
             code: "NO_ADMIN_ACCOUNT".to_string(),
-            title: "No Admin or Super Admin assigned".to_string(),
-            detail: "Anyone can open the BK100 Pro settings menu until at least one Admin or Super Admin account is assigned.".to_string(),
+            title: "No Super Admin assigned".to_string(),
+            detail: "Anyone can open the BK100 Pro settings menu until at least one Super Admin account is assigned.".to_string(),
         });
-    } else if total_admins > 5 {
+    } else if super_admins > 5 {
         checks.push(ConfigCheckItem {
             severity: ConfigSeverity::Warning,
             category: "Security".to_string(),
             code: "MANY_ADMINS".to_string(),
-            title: format!("{total_admins} admin accounts configured"),
-            detail: "More than 5 users have Admin or Super Admin access. Limit menu privileges to authorized HR or IT staff.".to_string(),
+            title: format!("{super_admins} Super Admin accounts configured"),
+            detail: "More than 5 users have Super Admin access. Limit menu privileges to authorized HR or IT staff.".to_string(),
         });
     } else {
         checks.push(ConfigCheckItem {
             severity: ConfigSeverity::Pass,
             category: "Security".to_string(),
             code: "ADMIN_COVERAGE_OK".to_string(),
-            title: "Admin coverage configured".to_string(),
-            detail: format!("{total_admins} admin/super-admin account(s) protect the device menu."),
+            title: "Super Admin coverage configured".to_string(),
+            detail: format!("{super_admins} Super Admin account(s) protect the device menu."),
         });
     }
 
@@ -536,12 +527,8 @@ pub fn format_diagnostic_report(report: &ConfigReport, folder_path: &str) -> Str
 
     out.push_str("Account Roles and Schedules:\n");
     out.push_str(&format!(
-        "  Employees: {}, Enrollers: {}, Admins: {}, Super Admins: {}, Custom: {}\n",
-        report.roles.employees,
-        report.roles.enrollers,
-        report.roles.admins,
-        report.roles.super_admins,
-        report.roles.custom_roles
+        "  Employees (User Mode): {}, Super Admins: {}, Other: {}\n",
+        report.roles.employees, report.roles.super_admins, report.roles.other_roles
     ));
     out.push_str(&format!(
         "  Unnamed accounts: {}, Non-default groups: {}, Custom timezones: {}\n\n",

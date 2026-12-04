@@ -1,10 +1,12 @@
 #include "app_controller.h"
 
+#include <QClipboard>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileDialog>
 #include <QFontDatabase>
 #include <QGuiApplication>
+#include <vector>
 #include <QIcon>
 #include <QMap>
 #include <QPalette>
@@ -223,6 +225,12 @@ int AppController::utf8ByteLength(const QString& text) const {
     return text.toUtf8().size();
 }
 
+void AppController::copyToClipboard(const QString& text) const {
+    if (auto* cb = QGuiApplication::clipboard()) {
+        cb->setText(text);
+    }
+}
+
 void AppController::clearStatusNotice() {
     if (status_notice_.isEmpty()) {
         return;
@@ -263,6 +271,18 @@ QVariantMap AppController::loadFolder(const QString& folder) {
     } else {
         clearStatusNotice();
     }
+    return actionToMap(res);
+}
+
+QVariantMap AppController::createNewUserDat(const QString& folder) {
+    const ActionResult res = rust_create_new_user_dat(folder.toStdString());
+    dtr_from_date_.clear();
+    dtr_to_date_.clear();
+    dtr_query_.clear();
+    dtr_employee_index_ = 0;
+    dtr_issues_only_ = false;
+    refreshAllSnapshots(true);
+    setNotice(res.ok ? QStringLiteral("ready") : QStringLiteral("error"), r2q(res.message));
     return actionToMap(res);
 }
 
@@ -367,6 +387,22 @@ QVariantMap AppController::editEmployee(
 
 QVariantMap AppController::removeEmployee(int uid) {
     const ActionResult res = rust_remove_employee(static_cast<std::uint16_t>(uid));
+    refreshAllSnapshots(false);
+    setNotice(res.ok ? QStringLiteral("ready") : QStringLiteral("error"), r2q(res.message));
+    return actionToMap(res);
+}
+
+QVariantMap AppController::removeEmployees(const QVariantList& uids) {
+    std::vector<std::uint16_t> raw_uids;
+    raw_uids.reserve(static_cast<std::size_t>(uids.size()));
+    for (const QVariant& v : uids) {
+        const int u = v.toInt();
+        if (u > 0 && u <= 65535) {
+            raw_uids.push_back(static_cast<std::uint16_t>(u));
+        }
+    }
+    const ActionResult res =
+        rust_remove_employees(rust::Slice<const std::uint16_t>(raw_uids.data(), raw_uids.size()));
     refreshAllSnapshots(false);
     setNotice(res.ok ? QStringLiteral("ready") : QStringLiteral("error"), r2q(res.message));
     return actionToMap(res);
@@ -497,8 +533,21 @@ QVariantMap AppController::exportData(
                         dtr_to_date_.toStdString(),
                         active_query.toStdString(),
                         path_str);
+    } else if (dataset_key == QLatin1String("dpwh_dtr")) {
+        res = rust_export_dpwh_dtr_xlsx(
+            dtr_from_date_.toStdString(),
+            dtr_to_date_.toStdString(),
+            active_query.toStdString(),
+            dtr_issues_only_,
+            path_str);
     }
 
+    setNotice(res.ok ? QStringLiteral("ready") : QStringLiteral("error"), r2q(res.message));
+    return actionToMap(res);
+}
+
+QVariantMap AppController::exportDpwhTemplateXls(const QString& target_path) {
+    const ActionResult res = rust_export_dpwh_template_xls(target_path.toStdString());
     setNotice(res.ok ? QStringLiteral("ready") : QStringLiteral("error"), r2q(res.message));
     return actionToMap(res);
 }
@@ -518,6 +567,7 @@ void AppController::refreshAllSnapshots(bool rebuild_dtr_index) {
 void AppController::refreshSessionSnapshot() {
     const SessionSnapshot snap = rust_get_snapshot();
     view_state_ = r2q(snap.view_state);
+    is_new_database_ = snap.is_new_database;
     folder_path_ = r2q(snap.folder_path);
     folder_display_ = r2q(snap.folder_display);
     summary_text_ = r2q(snap.summary_text);

@@ -3,7 +3,9 @@
 #include "bk100-app/src/bridge.rs.h"
 
 #include <QAbstractListModel>
+#include <QSet>
 #include <QString>
+#include <QVariantList>
 #include <QVariantMap>
 #include <QVector>
 
@@ -12,6 +14,8 @@ namespace bk100 {
 class EmployeeModel : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
+    Q_PROPERTY(int selectedCount READ selectedCount NOTIFY selectionChanged)
+    Q_PROPERTY(int activeIndex READ activeIndex NOTIFY selectionChanged)
     Q_PROPERTY(QString searchQuery READ searchQuery NOTIFY filterChanged)
     Q_PROPERTY(QString sortColumn READ sortColumn NOTIFY filterChanged)
     Q_PROPERTY(bool sortAscending READ sortAscending NOTIFY filterChanged)
@@ -33,6 +37,7 @@ public:
         HasErrorRole,
         HasWarningRole,
         HexDumpRole,
+        IsSelectedRole,
     };
 
     explicit EmployeeModel(QObject* parent = nullptr);
@@ -48,13 +53,26 @@ public:
     QString searchQuery() const { return search_query_; }
     QString sortColumn() const { return sort_column_; }
     bool sortAscending() const { return sort_ascending_; }
+    int selectedCount() const { return selected_uids_.size(); }
+    int activeIndex() const { return active_index_; }
 
     Q_INVOKABLE QVariantMap rowAt(int index) const;
     Q_INVOKABLE int indexOfUid(int uid) const;
+    Q_INVOKABLE void selectSingle(int index);
+    Q_INVOKABLE void toggleSelect(int index);
+    Q_INVOKABLE void selectRange(int index);
+    Q_INVOKABLE void selectAll();
+    Q_INVOKABLE void clearSelection();
+    Q_INVOKABLE void ensureRowSelected(int index);
+    Q_INVOKABLE QVariantList selectedUids() const;
+    Q_INVOKABLE QString selectedUserIdsText() const;
+    Q_INVOKABLE int selectedBiometricCount() const;
+    Q_INVOKABLE QVariantMap firstSelectedRow() const;
 
 signals:
     void countChanged();
     void filterChanged();
+    void selectionChanged();
 
 private:
     struct Item {
@@ -76,10 +94,14 @@ private:
     };
 
     void rebuildView();
+    void notifySelectionChanged();
     static QVariantMap toMap(const Item& item);
 
     QVector<Item> all_rows_;
     QVector<Item> view_rows_;
+    QSet<int> selected_uids_;
+    int anchor_index_ = -1;
+    int active_index_ = -1;
     QString search_query_;
     QString sort_column_ = QStringLiteral("userId");
     bool sort_ascending_ = true;

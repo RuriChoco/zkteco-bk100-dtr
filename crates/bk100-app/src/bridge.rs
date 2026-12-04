@@ -2,12 +2,13 @@
 
 pub use crate::{
     rust_add_employee, rust_clear_attlog, rust_clear_session, rust_commit_csv,
-    rust_detect_usb_drives, rust_edit_employee, rust_export_csv, rust_export_csv_template,
-    rust_export_diagnostic_report, rust_export_dtr_daily_csv, rust_export_dtr_daily_xlsx,
+    rust_create_new_user_dat, rust_detect_usb_drives, rust_edit_employee, rust_export_csv,
+    rust_export_csv_template, rust_export_diagnostic_report, rust_export_dpwh_dtr_xlsx,
+    rust_export_dpwh_template_xls, rust_export_dtr_daily_csv, rust_export_dtr_daily_xlsx,
     rust_export_dtr_raw_csv, rust_export_dtr_raw_xlsx, rust_export_roster_xlsx,
     rust_get_config_snapshot, rust_get_dtr_snapshot, rust_get_snapshot, rust_load_attlog,
     rust_load_folder, rust_local_backup_dir, rust_preview_csv, rust_remove_employee,
-    rust_save_to_usb, rust_undo, rust_validate_draft,
+    rust_remove_employees, rust_save_to_usb, rust_undo, rust_validate_draft,
 };
 
 #[cxx::bridge(namespace = "bk100")]
@@ -65,6 +66,7 @@ pub mod ffi {
     #[derive(Debug, Clone)]
     struct SessionSnapshot {
         view_state: String,
+        is_new_database: bool,
         folder_path: String,
         folder_display: String,
         summary_text: String,
@@ -194,6 +196,7 @@ pub mod ffi {
         fn rust_detect_usb_drives() -> Vec<DriveInfo>;
         fn rust_get_snapshot() -> SessionSnapshot;
         fn rust_load_folder(folder: &str) -> ActionResult;
+        fn rust_create_new_user_dat(folder: &str) -> ActionResult;
         fn rust_clear_session() -> SessionSnapshot;
         fn rust_validate_draft(
             is_edit: bool,
@@ -225,6 +228,7 @@ pub mod ffi {
             group: u8,
         ) -> ActionResult;
         fn rust_remove_employee(uid: u16) -> ActionResult;
+        fn rust_remove_employees(uids: &[u16]) -> ActionResult;
         fn rust_undo() -> ActionResult;
         fn rust_preview_csv(csv_path: &str) -> CsvPreviewResult;
         fn rust_commit_csv() -> ActionResult;
@@ -267,6 +271,14 @@ pub mod ffi {
             query: &str,
             target_path: &str,
         ) -> ActionResult;
+        fn rust_export_dpwh_dtr_xlsx(
+            from_date: &str,
+            to_date: &str,
+            query: &str,
+            issues_only: bool,
+            target_path: &str,
+        ) -> ActionResult;
+        fn rust_export_dpwh_template_xls(target_path: &str) -> ActionResult;
         fn rust_get_config_snapshot() -> ConfigSnapshot;
         fn rust_export_diagnostic_report(target_path: &str) -> ActionResult;
     }

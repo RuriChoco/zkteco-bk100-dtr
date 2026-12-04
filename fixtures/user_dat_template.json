@@ -1,0 +1,127 @@
+{
+  "schema_version": 1,
+  "device_model": "ZKTeco BK100 Pro",
+  "source_fixture": "fixtures/user.dat",
+  "record_size_bytes": 72,
+  "struct_format": "<HB8s24sIB8s24s",
+  "endianness": "little",
+  "usb_root_filename": "user.dat",
+  "supported_roles": [
+    { "code": 0, "label": "Employee", "hardware_mode": "User Mode" },
+    { "code": 14, "label": "Super Admin", "hardware_mode": "Super Admin" }
+  ],
+  "defaults": {
+    "privilege": 0,
+    "password": "",
+    "name": "",
+    "card": 0,
+    "group": 1,
+    "timezones": [0, 0, 0, 0]
+  },
+  "fields": [
+    {
+      "name": "uid",
+      "hardware_name": "PIN",
+      "offset": 0,
+      "length": 2,
+      "type": "u16_le",
+      "required": true,
+      "notes": "Sequential internal UID (1..65535); foreign key for template.fp10 and ssrface.dat."
+    },
+    {
+      "name": "privilege",
+      "hardware_name": "Privilege",
+      "offset": 2,
+      "length": 1,
+      "type": "u8",
+      "required": true,
+      "notes": "0 = Employee (User Mode), 14 = Super Admin."
+    },
+    {
+      "name": "password",
+      "hardware_name": "Password",
+      "offset": 3,
+      "length": 8,
+      "type": "ascii_zero_padded",
+      "required": false,
+      "notes": "Up to 8 numeric digits; no trailing NUL required when 8 bytes long."
+    },
+    {
+      "name": "name",
+      "hardware_name": "Name",
+      "offset": 11,
+      "length": 24,
+      "type": "utf8_nul_terminated",
+      "required": false,
+      "notes": "Max 23 UTF-8 bytes plus trailing NUL byte."
+    },
+    {
+      "name": "card",
+      "hardware_name": "Card",
+      "offset": 35,
+      "length": 4,
+      "type": "u32_le",
+      "required": false,
+      "notes": "RFID card serial number; 0 if unused."
+    },
+    {
+      "name": "group",
+      "hardware_name": "Group",
+      "offset": 39,
+      "length": 1,
+      "type": "u8",
+      "required": true,
+      "notes": "Access control group; verified hardware default is 1."
+    },
+    {
+      "name": "timezones",
+      "hardware_name": "TimeZones",
+      "offset": 40,
+      "length": 8,
+      "type": "u16_le[4]",
+      "required": false,
+      "notes": "Four 16-bit timezone slots; verified hardware default is [0, 0, 0, 0]."
+    },
+    {
+      "name": "user_id",
+      "hardware_name": "PIN2",
+      "offset": 48,
+      "length": 24,
+      "type": "ascii_nul_terminated",
+      "required": true,
+      "notes": "Visible Employee ID typed on BK100 Pro keypad; max 23 bytes plus NUL."
+    }
+  ],
+  "reference_records_from_fixture": [
+    {
+      "uid": 1,
+      "privilege": 0,
+      "password": "",
+      "name": "",
+      "card": 0,
+      "group": 1,
+      "timezones": [0, 0, 0, 0],
+      "user_id": "9999"
+    },
+    {
+      "uid": 2,
+      "privilege": 0,
+      "password": "",
+      "name": "",
+      "card": 0,
+      "group": 1,
+      "timezones": [0, 0, 0, 0],
+      "user_id": "8888"
+    },
+    {
+      "uid": 3,
+      "privilege": 0,
+      "password": "",
+      "name": "Sample User",
+      "card": 0,
+      "group": 1,
+      "timezones": [0, 0, 0, 0],
+      "user_id": "1"
+    }
+  ]
+}

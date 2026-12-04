@@ -208,7 +208,7 @@ fn build_worksheet_xml(headers: &[&str], rows: &[Vec<String>]) -> String {
     out
 }
 
-fn col_letter(mut idx: usize) -> String {
+pub(crate) fn col_letter(mut idx: usize) -> String {
     let mut letters = Vec::new();
     loop {
         let rem = idx % 26;
@@ -221,7 +221,7 @@ fn col_letter(mut idx: usize) -> String {
     letters.into_iter().rev().collect()
 }
 
-fn xml_escape(s: &str) -> String {
+pub(crate) fn xml_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
         match ch {
@@ -250,7 +250,7 @@ fn crc32(data: &[u8]) -> u32 {
     !crc
 }
 
-fn build_stored_zip(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
+pub(crate) fn build_stored_zip(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut central_dir = Vec::new();
 

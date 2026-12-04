@@ -16,6 +16,8 @@ pub const MAX_NAME_BYTES: usize = 23;
 pub const MAX_PASSWORD_BYTES: usize = 8;
 pub const MAX_PIN2_BYTES: usize = 23;
 pub const BK100_RECOMMENDED_PIN2_DIGITS: usize = 9;
+pub const PRIVILEGE_EMPLOYEE: u8 = 0;
+pub const PRIVILEGE_SUPER_ADMIN: u8 = 14;
 
 /// Decoded 72-byte ZKTeco BK100 Pro user record (<HB8s24sIB8s24s).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,15 +41,18 @@ pub struct WriteReport {
     pub byte_len: usize,
 }
 
-/// Plain-language role label for BK100 Pro privilege codes.
+/// Plain-language role label for BK100 Pro privilege codes (User Mode = 0, Super Admin = 14).
 pub fn role_label(privilege: u8) -> String {
     match privilege {
-        0 => "Employee".to_string(),
-        2 => "Enroller".to_string(),
-        6 => "Admin".to_string(),
-        14 => "Super Admin".to_string(),
-        other => format!("Custom ({other})"),
+        PRIVILEGE_EMPLOYEE => "Employee".to_string(),
+        PRIVILEGE_SUPER_ADMIN => "Super Admin".to_string(),
+        other => format!("Other ({other})"),
     }
+}
+
+/// Returns true when `privilege` matches one of the two hardware-supported BK100 Pro modes.
+pub fn is_supported_privilege(privilege: u8) -> bool {
+    matches!(privilege, PRIVILEGE_EMPLOYEE | PRIVILEGE_SUPER_ADMIN)
 }
 
 pub(crate) fn decode_cstr(raw: &[u8]) -> String {

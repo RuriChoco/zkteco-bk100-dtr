@@ -10,6 +10,7 @@ use bk100_core::attlog::{
 };
 use bk100_core::config::{evaluate_config, export_diagnostic_report, ConfigSeverity};
 use bk100_core::csv_io::{export_roster_csv, export_roster_csv_template, CsvRowAction};
+use bk100_core::dpwh_dtr::{export_dpwh_dtr_xlsx, export_dpwh_template_xls};
 use bk100_core::session::AppSession;
 use bk100_core::user_dat::{format_hexdump, role_label, UserRecord};
 use bk100_core::validator::{validate_draft, Severity};
@@ -62,6 +63,7 @@ fn build_snapshot(guard: &AppSession) -> ffi::SessionSnapshot {
     if let Some(err_msg) = &guard.last_error {
         return ffi::SessionSnapshot {
             view_state: "error".to_string(),
+            is_new_database: false,
             folder_path: String::new(),
             folder_display: String::new(),
             summary_text: "Could not load USB folder".to_string(),
@@ -86,6 +88,7 @@ fn build_snapshot(guard: &AppSession) -> ffi::SessionSnapshot {
     let Some(backup) = &guard.backup else {
         return ffi::SessionSnapshot {
             view_state: "empty".to_string(),
+            is_new_database: false,
             folder_path: String::new(),
             folder_display: String::new(),
             summary_text: "No USB drive loaded".to_string(),
@@ -174,13 +177,21 @@ fn build_snapshot(guard: &AppSession) -> ffi::SessionSnapshot {
         .collect();
 
     let drives = detect_usb_drives();
-    let folder_display = if let Some(drive) = drives.iter().find(|d| d.path == backup.folder) {
+    let folder_display = if backup.folder.as_os_str().is_empty() {
+        "New user.dat (not saved yet)".to_string()
+    } else if let Some(drive) = drives.iter().find(|d| d.path == backup.folder) {
         let fs_tag = if drive.fs_type.is_empty() {
             "USB".to_string()
         } else {
             drive.fs_type.to_ascii_uppercase()
         };
-        format!("USB Drive: {} ({fs_tag})", drive.label)
+        if guard.is_new_database {
+            format!("New user.dat -> USB Drive: {} ({fs_tag})", drive.label)
+        } else {
+            format!("USB Drive: {} ({fs_tag})", drive.label)
+        }
+    } else if guard.is_new_database {
+        format!("New user.dat -> Folder: {}", backup.folder.display())
     } else {
         format!("Folder: {}", backup.folder.display())
     };
@@ -216,6 +227,7 @@ fn build_snapshot(guard: &AppSession) -> ffi::SessionSnapshot {
 
     ffi::SessionSnapshot {
         view_state: "loaded".to_string(),
+        is_new_database: guard.is_new_database,
         folder_path: backup.folder.to_string_lossy().to_string(),
         folder_display,
         summary_text,
@@ -261,6 +273,29 @@ pub fn rust_load_folder(folder: &str) -> ffi::ActionResult {
         Ok(()) => ffi::ActionResult {
             ok: true,
             message: format!("Loaded folder {folder}."),
+            backup_path: String::new(),
+            saved_path: String::new(),
+        },
+        Err(msg) => ffi::ActionResult {
+            ok: false,
+            message: msg,
+            backup_path: String::new(),
+            saved_path: String::new(),
+        },
+    }
+}
+
+pub fn rust_create_new_user_dat(folder: &str) -> ffi::ActionResult {
+    let mut guard = session().lock().expect("session lock");
+    let target = if folder.trim().is_empty() {
+        None
+    } else {
+        Some(Path::new(folder.trim()))
+    };
+    match guard.create_new_database(target) {
+        Ok(()) => ffi::ActionResult {
+            ok: true,
+            message: "Created a new user.dat from the BK100 Pro template. Add employees or import a CSV, then click Save to USB Drive.".to_string(),
             backup_path: String::new(),
             saved_path: String::new(),
         },
@@ -501,6 +536,27 @@ pub fn rust_remove_employee(uid: u16) -> ffi::ActionResult {
         Ok(()) => ffi::ActionResult {
             ok: true,
             message: "Employee removed. Press Ctrl+Z or Undo to restore.".to_string(),
+            backup_path: String::new(),
+            saved_path: String::new(),
+        },
+        Err(msg) => ffi::ActionResult {
+            ok: false,
+            message: msg,
+            backup_path: String::new(),
+            saved_path: String::new(),
+        },
+    }
+}
+
+pub fn rust_remove_employees(uids: &[u16]) -> ffi::ActionResult {
+    let mut guard = session().lock().expect("session lock");
+    match guard.remove_users(uids) {
+        Ok(count) => ffi::ActionResult {
+            ok: true,
+            message: format!(
+                "Removed {count} employee{}. Press Ctrl+Z or Undo to restore.",
+                if count == 1 { "" } else { "s" }
+            ),
             backup_path: String::new(),
             saved_path: String::new(),
         },
@@ -1009,6 +1065,66 @@ pub fn rust_export_dtr_raw_xlsx(
     }
 }
 
+pub fn rust_export_dpwh_dtr_xlsx(
+    from_date: &str,
+    to_date: &str,
+    query: &str,
+    issues_only: bool,
+    target_path: &str,
+) -> ffi::ActionResult {
+    let guard = session().lock().expect("session lock");
+    let Some(att) = &guard.attlog else {
+        return ffi::ActionResult {
+            ok: false,
+            message: "Load an attendance log file before generating a DPWH DTR workbook."
+                .to_string(),
+            backup_path: String::new(),
+            saved_path: String::new(),
+        };
+    };
+    let report = analyze_dtr(
+        att,
+        parse_optional_date(from_date),
+        parse_optional_date(to_date),
+        query,
+        issues_only,
+    );
+    match export_dpwh_dtr_xlsx(&report.daily_rows, Path::new(target_path)) {
+        Ok(sheet_count) => ffi::ActionResult {
+            ok: true,
+            message: format!(
+                "Generated DPWH DTR workbook with {sheet_count} employee sheet{} at {target_path}.",
+                if sheet_count == 1 { "" } else { "s" }
+            ),
+            backup_path: String::new(),
+            saved_path: target_path.to_string(),
+        },
+        Err(err) => ffi::ActionResult {
+            ok: false,
+            message: err.to_string(),
+            backup_path: String::new(),
+            saved_path: String::new(),
+        },
+    }
+}
+
+pub fn rust_export_dpwh_template_xls(target_path: &str) -> ffi::ActionResult {
+    match export_dpwh_template_xls(Path::new(target_path)) {
+        Ok(bytes) => ffi::ActionResult {
+            ok: true,
+            message: format!("Saved embedded DPWH blank DTR template ({bytes} bytes) to {target_path}."),
+            backup_path: String::new(),
+            saved_path: target_path.to_string(),
+        },
+        Err(err) => ffi::ActionResult {
+            ok: false,
+            message: err.to_string(),
+            backup_path: String::new(),
+            saved_path: String::new(),
+        },
+    }
+}
+
 pub fn rust_get_config_snapshot() -> ffi::ConfigSnapshot {
     let guard = session().lock().expect("session lock");
     let Some(backup) = &guard.backup else {
@@ -1054,18 +1170,18 @@ pub fn rust_get_config_snapshot() -> ffi::ConfigSnapshot {
         log_line,
     ];
 
-    let role_lines = vec![
-        format!("Employees: {}", report.roles.employees),
-        format!(
-            "Enrollers: {}  |  Admins: {}  |  Super Admins: {}",
-            report.roles.enrollers, report.roles.admins, report.roles.super_admins
-        ),
+    let mut role_lines = vec![
+        format!("Employees (User Mode): {}", report.roles.employees),
+        format!("Super Admins: {}", report.roles.super_admins),
         format!("Unnamed accounts: {}", report.roles.unnamed_count),
         format!(
             "Non-default groups: {}  |  Custom time zones: {}",
             report.roles.non_default_group_count, report.roles.custom_timezone_count
         ),
     ];
+    if report.roles.other_roles > 0 {
+        role_lines.insert(2, format!("Other role codes: {}", report.roles.other_roles));
+    }
 
     let checks: Vec<ffi::ConfigCheckView> = report
         .checks

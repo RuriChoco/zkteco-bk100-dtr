@@ -15,11 +15,15 @@ Item {
     property string exportResultMessage: ""
     property string exportResultSeverity: "ready"
 
+    readonly property bool isDpwhOfficial: selectedDataset === "dpwh_dtr"
     readonly property bool datasetReady: selectedDataset === "employees"
                                          ? appController.viewState === "loaded"
                                          : appController.dtrViewState === "loaded"
 
     function suggestedFilename() {
+        if (selectedDataset === "dpwh_dtr") {
+            return "dpwh_official_dtr.xlsx"
+        }
         const ext = selectedFormat === "xlsx" ? "xlsx" : "csv"
         if (selectedDataset === "employees") {
             return "bk100_employees." + ext
@@ -38,7 +42,8 @@ Item {
     }
 
     function runExportPicker() {
-        const filter = selectedFormat === "xlsx"
+        const useXlsx = isDpwhOfficial || selectedFormat === "xlsx"
+        const filter = useXlsx
                        ? qsTr("Excel Workbook (*.xlsx);;All files (*)")
                        : qsTr("CSV File (*.csv);;All files (*)")
         const path = appController.pickSaveFile(
@@ -49,7 +54,22 @@ Item {
         if (path.length === 0) {
             return
         }
-        const res = appController.exportData(selectedDataset, selectedFormat, path)
+        const fmt = isDpwhOfficial ? "xlsx" : selectedFormat
+        const res = appController.exportData(selectedDataset, fmt, path)
+        exportResultSeverity = res.ok ? "ready" : "error"
+        exportResultMessage = res.message || ""
+    }
+
+    function saveBlankDpwhTemplate() {
+        const path = appController.pickSaveFile(
+            qsTr("Save Blank DPWH DTR Template"),
+            "dtr.xls",
+            qsTr("Excel 97-2003 Workbook (*.xls);;All files (*)")
+        )
+        if (path.length === 0) {
+            return
+        }
+        const res = appController.exportDpwhTemplateXls(path)
         exportResultSeverity = res.ok ? "ready" : "error"
         exportResultMessage = res.message || ""
     }
@@ -104,12 +124,12 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
                         RadioButton {
-                            checked: root.selectedDataset === "dtr_daily"
+                            checked: root.selectedDataset === "dpwh_dtr"
                             text: appController.dtrViewState === "loaded"
-                                  ? qsTr("Schedule Time Data - Daily Summary (%1 rows, includes OT IN/OUT)").arg(appController.dtrModel.count)
-                                  : qsTr("Schedule Time Data - Daily Summary (no log loaded)")
+                                  ? qsTr("DPWH Official Daily Time Record (.xlsx, 1 sheet per employee)")
+                                  : qsTr("DPWH Official Daily Time Record (no log loaded)")
                             font.pointSize: TypeScale.body
-                            onToggled: if (checked) root.selectedDataset = "dtr_daily"
+                            onToggled: if (checked) root.selectedDataset = "dpwh_dtr"
                         }
                         Item { Layout.fillWidth: true; Accessible.ignored: true }
                         Button {
@@ -118,6 +138,15 @@ Item {
                             font.pointSize: TypeScale.caption
                             onClicked: root.openSchedule()
                         }
+                    }
+
+                    RadioButton {
+                        checked: root.selectedDataset === "dtr_daily"
+                        text: appController.dtrViewState === "loaded"
+                              ? qsTr("Schedule Time Data - Daily Summary (%1 rows, includes OT IN/OUT)").arg(appController.dtrModel.count)
+                              : qsTr("Schedule Time Data - Daily Summary (no log loaded)")
+                        font.pointSize: TypeScale.body
+                        onToggled: if (checked) root.selectedDataset = "dtr_daily"
                     }
 
                     RadioButton {
@@ -143,15 +172,18 @@ Item {
                     spacing: 10
 
                     RadioButton {
-                        checked: root.selectedFormat === "csv"
+                        enabled: !root.isDpwhOfficial
+                        checked: !root.isDpwhOfficial && root.selectedFormat === "csv"
                         text: qsTr("Comma-Separated Values (.csv)")
                         font.pointSize: TypeScale.body
                         onToggled: if (checked) root.selectedFormat = "csv"
                     }
 
                     RadioButton {
-                        checked: root.selectedFormat === "xlsx"
-                        text: qsTr("Excel Workbook (.xlsx)")
+                        checked: root.isDpwhOfficial || root.selectedFormat === "xlsx"
+                        text: root.isDpwhOfficial
+                              ? qsTr("Excel Workbook (.xlsx, DPWH 1st DEO compliant layout with seal & undertime)")
+                              : qsTr("Excel Workbook (.xlsx)")
                         font.pointSize: TypeScale.body
                         onToggled: if (checked) root.selectedFormat = "xlsx"
                     }
@@ -169,27 +201,37 @@ Item {
 
             RowLayout {
                 Layout.fillWidth: true
+                spacing: 10
 
-                Label {
-                    Layout.fillWidth: true
-                    visible: !root.datasetReady
-                    text: qsTr("Load the selected dataset first before exporting.")
+                Button {
+                    text: qsTr("Save Blank DPWH Template (.xls)...")
+                    icon.name: "document-save"
                     font.pointSize: TypeScale.caption
-                    color: root.palette.placeholderText
+                    onClicked: root.saveBlankDpwhTemplate()
                 }
 
-                Item { Layout.fillWidth: true; visible: root.datasetReady; Accessible.ignored: true }
+                Item { Layout.fillWidth: true; Accessible.ignored: true }
 
                 Button {
                     highlighted: true
                     enabled: root.datasetReady
-                    text: root.selectedFormat === "xlsx"
-                          ? qsTr("Export Excel (.xlsx)...")
-                          : qsTr("Export CSV (.csv)...")
+                    text: root.isDpwhOfficial
+                          ? qsTr("Generate DPWH DTR (.xlsx)...")
+                          : (root.selectedFormat === "xlsx"
+                             ? qsTr("Export Excel (.xlsx)...")
+                             : qsTr("Export CSV (.csv)..."))
                     icon.name: "document-save-as"
                     font.pointSize: TypeScale.body
                     onClicked: root.runExportPicker()
                 }
+            }
+
+            Label {
+                Layout.fillWidth: true
+                visible: !root.datasetReady
+                text: qsTr("Load the selected dataset first before exporting.")
+                font.pointSize: TypeScale.caption
+                color: root.palette.placeholderText
             }
 
             Item { implicitHeight: 8; Accessible.ignored: true }

@@ -72,7 +72,10 @@ ApplicationWindow {
 
     Shortcut {
         sequence: "Escape"
-        enabled: root.currentScreen !== "home" && !usbDialogLoader.active && !exitConfirmDialog.visible
+        enabled: root.currentScreen !== "home"
+                 && !usbDialogLoader.active
+                 && !exitConfirmDialog.visible
+                 && !(root.currentScreen === "employees" && appController.employeeModel.selectedCount > 0)
         onActivated: root.currentScreen = "home"
     }
 
@@ -111,6 +114,10 @@ ApplicationWindow {
                 onOpenExport: root.currentScreen = "export"
                 onOpenSettings: root.currentScreen = "settings"
                 onSelectUsbRequested: usbDialogLoader.active = true
+                onCreateNewUserDatRequested: {
+                    appController.createNewUserDat("")
+                    root.currentScreen = "employees"
+                }
                 onExitRequested: root.requestExit()
             }
 
@@ -150,6 +157,10 @@ ApplicationWindow {
             ignoreUnknownSignals: true
             function onFolderSelected(folderPath) {
                 appController.loadFolder(folderPath)
+            }
+            function onCreateNewRequested(targetFolder) {
+                appController.createNewUserDat(targetFolder)
+                root.currentScreen = "employees"
             }
             function onClosed() {
                 usbDialogLoader.active = false

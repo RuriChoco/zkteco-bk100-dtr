@@ -30,7 +30,7 @@ Dialog {
     property bool hasWarnings: false
     property string validationSummary: ""
 
-    readonly property var roleCodes: [0, 2, 6, 14]
+    readonly property var roleCodes: [0, 14]
     readonly property int nameByteLen: appController.utf8ByteLength(nameField.text.trim())
     readonly property int passByteLen: appController.utf8ByteLength(passwordField.text.trim())
     readonly property int idByteLen: appController.utf8ByteLength(userIdField.text.trim())
@@ -140,8 +140,6 @@ Dialog {
                 font.pointSize: TypeScale.body
                 model: [
                     qsTr("Employee"),
-                    qsTr("Enroller"),
-                    qsTr("Admin"),
                     qsTr("Super Admin")
                 ]
                 onActivated: root.runValidation()

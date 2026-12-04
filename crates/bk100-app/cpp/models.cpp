@@ -52,6 +52,7 @@ QVariant EmployeeModel::data(const QModelIndex& index, int role) const {
     case HasErrorRole: return item.hasError;
     case HasWarningRole: return item.hasWarning;
     case HexDumpRole: return item.hexDump;
+    case IsSelectedRole: return selected_uids_.contains(item.uid);
     default: return {};
     }
 }
@@ -73,6 +74,7 @@ QHash<int, QByteArray> EmployeeModel::roleNames() const {
         {HasErrorRole, "hasError"},
         {HasWarningRole, "hasWarning"},
         {HexDumpRole, "hexDump"},
+        {IsSelectedRole, "isSelected"},
     };
 }
 
@@ -157,8 +159,173 @@ void EmployeeModel::rebuildView() {
         return sort_ascending_ ? (cmp < 0) : (cmp > 0);
     });
 
+    // Prune any selected UIDs no longer visible in the filtered view.
+    QSet<int> visible_uids;
+    visible_uids.reserve(view_rows_.size());
+    for (const Item& item : view_rows_) {
+        visible_uids.insert(item.uid);
+    }
+    selected_uids_.intersect(visible_uids);
+    if (selected_uids_.isEmpty()) {
+        anchor_index_ = -1;
+        active_index_ = -1;
+    } else if (active_index_ < 0 || active_index_ >= view_rows_.size() ||
+               !selected_uids_.contains(view_rows_[active_index_].uid)) {
+        active_index_ = -1;
+        for (int i = 0; i < view_rows_.size(); ++i) {
+            if (selected_uids_.contains(view_rows_[i].uid)) {
+                active_index_ = i;
+                break;
+            }
+        }
+        anchor_index_ = active_index_;
+    }
+
     endResetModel();
     emit countChanged();
+    emit selectionChanged();
+}
+
+void EmployeeModel::notifySelectionChanged() {
+    if (!view_rows_.isEmpty()) {
+        emit dataChanged(
+            index(0), index(view_rows_.size() - 1), QList<int>{IsSelectedRole});
+    }
+    emit selectionChanged();
+}
+
+void EmployeeModel::selectSingle(int row) {
+    if (row < 0 || row >= view_rows_.size()) {
+        clearSelection();
+        return;
+    }
+    selected_uids_.clear();
+    selected_uids_.insert(view_rows_[row].uid);
+    anchor_index_ = row;
+    active_index_ = row;
+    notifySelectionChanged();
+}
+
+void EmployeeModel::toggleSelect(int row) {
+    if (row < 0 || row >= view_rows_.size()) {
+        return;
+    }
+    const int uid = view_rows_[row].uid;
+    if (selected_uids_.contains(uid)) {
+        selected_uids_.remove(uid);
+        if (active_index_ == row) {
+            active_index_ = -1;
+            for (int i = 0; i < view_rows_.size(); ++i) {
+                if (selected_uids_.contains(view_rows_[i].uid)) {
+                    active_index_ = i;
+                    break;
+                }
+            }
+        }
+    } else {
+        selected_uids_.insert(uid);
+        active_index_ = row;
+    }
+    anchor_index_ = row;
+    notifySelectionChanged();
+}
+
+void EmployeeModel::selectRange(int row) {
+    if (row < 0 || row >= view_rows_.size()) {
+        return;
+    }
+    const int start = (anchor_index_ >= 0 && anchor_index_ < view_rows_.size()) ? anchor_index_ : 0;
+    const int lo = std::min(start, row);
+    const int hi = std::max(start, row);
+    selected_uids_.clear();
+    for (int i = lo; i <= hi; ++i) {
+        selected_uids_.insert(view_rows_[i].uid);
+    }
+    if (anchor_index_ < 0 || anchor_index_ >= view_rows_.size()) {
+        anchor_index_ = start;
+    }
+    active_index_ = row;
+    notifySelectionChanged();
+}
+
+void EmployeeModel::selectAll() {
+    selected_uids_.clear();
+    for (const Item& item : view_rows_) {
+        selected_uids_.insert(item.uid);
+    }
+    if (!view_rows_.isEmpty()) {
+        anchor_index_ = 0;
+        active_index_ = view_rows_.size() - 1;
+    } else {
+        anchor_index_ = -1;
+        active_index_ = -1;
+    }
+    notifySelectionChanged();
+}
+
+void EmployeeModel::clearSelection() {
+    if (selected_uids_.isEmpty() && anchor_index_ == -1 && active_index_ == -1) {
+        return;
+    }
+    selected_uids_.clear();
+    anchor_index_ = -1;
+    active_index_ = -1;
+    notifySelectionChanged();
+}
+
+void EmployeeModel::ensureRowSelected(int row) {
+    if (row < 0 || row >= view_rows_.size()) {
+        return;
+    }
+    if (!selected_uids_.contains(view_rows_[row].uid)) {
+        selectSingle(row);
+    } else {
+        active_index_ = row;
+        emit selectionChanged();
+    }
+}
+
+QVariantList EmployeeModel::selectedUids() const {
+    QVariantList out;
+    for (const Item& item : view_rows_) {
+        if (selected_uids_.contains(item.uid)) {
+            out.push_back(item.uid);
+        }
+    }
+    return out;
+}
+
+QString EmployeeModel::selectedUserIdsText() const {
+    QStringList ids;
+    for (const Item& item : view_rows_) {
+        if (selected_uids_.contains(item.uid)) {
+            ids.push_back(item.userId);
+        }
+    }
+    return ids.join(QStringLiteral("\n"));
+}
+
+int EmployeeModel::selectedBiometricCount() const {
+    int count = 0;
+    for (const Item& item : view_rows_) {
+        if (selected_uids_.contains(item.uid) && item.hasBiometrics) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+QVariantMap EmployeeModel::firstSelectedRow() const {
+    if (active_index_ >= 0 && active_index_ < view_rows_.size() &&
+        selected_uids_.contains(view_rows_[active_index_].uid)) {
+        return toMap(view_rows_[active_index_]);
+    }
+    for (const Item& item : view_rows_) {
+        if (selected_uids_.contains(item.uid)) {
+            return toMap(item);
+        }
+    }
+    return {};
 }
 
 QVariantMap EmployeeModel::toMap(const Item& item) {

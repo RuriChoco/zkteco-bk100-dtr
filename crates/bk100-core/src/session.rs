@@ -198,6 +198,7 @@ pub fn load_usb_folder(folder: &Path) -> Result<UsbBackupData, CoreError> {
 #[derive(Debug, Default)]
 pub struct AppSession {
     pub backup: Option<UsbBackupData>,
+    pub is_new_database: bool,
     pub baseline_by_uid: BTreeMap<u16, [u8; 72]>,
     pub undo_stack: Vec<Vec<UserRecord>>,
     pub preflight: Option<EnvPreflightReport>,
@@ -239,6 +240,7 @@ impl AppSession {
                     self.attlog_error = None;
                 }
                 self.backup = Some(data);
+                self.is_new_database = false;
                 self.baseline_by_uid = baseline;
                 self.undo_stack.clear();
                 self.preflight = Some(preflight);
@@ -249,6 +251,7 @@ impl AppSession {
             Err(err) => {
                 let msg = err.to_string();
                 self.backup = None;
+                self.is_new_database = false;
                 self.baseline_by_uid.clear();
                 self.undo_stack.clear();
                 self.preflight = Some(preflight);
@@ -261,8 +264,48 @@ impl AppSession {
         }
     }
 
+    /// Start a brand-new empty user.dat database from the structured BK100 Pro template.
+    pub fn create_new_database(&mut self, target_folder: Option<&Path>) -> Result<(), String> {
+        let (folder, preflight) = match target_folder {
+            Some(dir) if !dir.as_os_str().is_empty() => {
+                if !dir.exists() || !dir.is_dir() {
+                    return Err(format!(
+                        "Folder '{}' was not found. Select a valid USB drive or folder.",
+                        dir.display()
+                    ));
+                }
+                let root = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+                let pre = run_folder_preflight(&root);
+                (root, Some(pre))
+            }
+            _ => (PathBuf::new(), None),
+        };
+
+        let template = crate::user_template::UserDatTemplate::blank();
+        self.backup = Some(UsbBackupData {
+            folder,
+            users: template.users,
+            fingerprints_by_uid: BTreeMap::new(),
+            faces_by_uid: BTreeMap::new(),
+            backup_meta: None,
+            files_found: BTreeMap::new(),
+            fp10_1_matches: None,
+            warnings: Vec::new(),
+        });
+        self.is_new_database = true;
+        self.baseline_by_uid.clear();
+        self.undo_stack.clear();
+        self.preflight = preflight;
+        self.last_error = None;
+        self.last_csv_preview = None;
+        self.attlog = None;
+        self.attlog_error = None;
+        Ok(())
+    }
+
     pub fn clear_to_empty(&mut self) {
         self.backup = None;
+        self.is_new_database = false;
         self.baseline_by_uid.clear();
         self.undo_stack.clear();
         self.preflight = None;
@@ -430,6 +473,31 @@ impl AppSession {
         Ok(())
     }
 
+    /// Remove multiple employees in one atomic Undo step.
+    pub fn remove_users(&mut self, uids: &[u16]) -> Result<usize, String> {
+        let Some(backup) = &self.backup else {
+            return Err("No USB folder is loaded.".to_string());
+        };
+        if uids.is_empty() {
+            return Err("Select at least one employee to remove.".to_string());
+        }
+        let target_set: BTreeSet<u16> = uids.iter().copied().collect();
+        let removed_count = backup
+            .users
+            .iter()
+            .filter(|u| target_set.contains(&u.uid))
+            .count();
+        if removed_count == 0 {
+            return Err("None of the selected employees were found.".to_string());
+        }
+        self.push_undo_snapshot();
+        if let Some(backup) = &mut self.backup {
+            backup.users.retain(|u| !target_set.contains(&u.uid));
+        }
+        self.sync_attlog_users();
+        Ok(removed_count)
+    }
+
     pub fn undo(&mut self) -> bool {
         let Some(prev) = self.undo_stack.pop() else {
             return false;
@@ -484,14 +552,24 @@ impl AppSession {
             return Err(format!("Cannot save until conflicts are fixed: {}", err.message));
         }
 
-        let dest = target_dir.unwrap_or(backup.folder.as_path()).to_path_buf();
+        let dest = match target_dir {
+            Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+            _ if !backup.folder.as_os_str().is_empty() => backup.folder.clone(),
+            _ => {
+                return Err(
+                    "Choose a destination USB drive or folder to save the new user.dat file."
+                        .to_string(),
+                );
+            }
+        };
         let backup_dir = local_backup_dir();
         let report =
             write_user_dat_safe(&backup.users, &dest, &backup_dir).map_err(|e| e.to_string())?;
 
-        // Update baseline if we saved back to the currently open folder.
-        let same_folder = fs::canonicalize(&dest).ok() == fs::canonicalize(&backup.folder).ok();
-        if same_folder {
+        // Update baseline when saving back to the open folder or saving a new database for the first time.
+        let adopt_folder = backup.folder.as_os_str().is_empty()
+            || fs::canonicalize(&dest).ok() == fs::canonicalize(&backup.folder).ok();
+        if adopt_folder {
             let mut new_base = BTreeMap::new();
             for u in &backup.users {
                 if let Ok(bytes) = u.to_bytes() {
@@ -499,7 +577,9 @@ impl AppSession {
                 }
             }
             self.baseline_by_uid = new_base;
+            self.is_new_database = false;
             if let Some(b) = &mut self.backup {
+                b.folder = fs::canonicalize(&dest).unwrap_or_else(|_| dest.clone());
                 b.files_found
                     .insert("user.dat".to_string(), report.byte_len as u64);
             }

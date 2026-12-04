@@ -4,8 +4,8 @@ use std::collections::{BTreeSet, HashMap};
 
 use crate::session::UsbBackupData;
 use crate::user_dat::{
-    UserRecord, BK100_RECOMMENDED_PIN2_DIGITS, MAX_NAME_BYTES, MAX_PASSWORD_BYTES, MAX_PIN2_BYTES,
-    USER_RECORD_SIZE,
+    is_supported_privilege, UserRecord, BK100_RECOMMENDED_PIN2_DIGITS, MAX_NAME_BYTES,
+    MAX_PASSWORD_BYTES, MAX_PIN2_BYTES, USER_RECORD_SIZE,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,6 +238,19 @@ pub fn validate_backup(backup: &UsbBackupData) -> Vec<ValidationFinding> {
             } else {
                 seen_cards.insert(user.card, idx);
             }
+        }
+
+        if !is_supported_privilege(user.privilege) {
+            findings.push(ValidationFinding {
+                severity: Severity::Warning,
+                code: "UNSUPPORTED_ROLE".to_string(),
+                message: format!(
+                    "Employee ID '{}' on row {row_num} uses role code {}. BK100 Pro supports Employee (0) and Super Admin (14) only.",
+                    user.user_id, user.privilege
+                ),
+                uid: Some(user.uid),
+                row_index: Some(idx),
+            });
         }
 
         if let Err(err) = user.to_bytes() {
@@ -525,6 +538,19 @@ pub fn validate_draft(
                 row_index: None,
             });
         }
+    }
+
+    if !is_supported_privilege(draft.privilege) {
+        findings.push(ValidationFinding {
+            severity: Severity::Warning,
+            code: "UNSUPPORTED_ROLE".to_string(),
+            message: format!(
+                "Role code {} is outside standard BK100 Pro modes. Select Employee or Super Admin.",
+                draft.privilege
+            ),
+            uid: Some(draft.uid),
+            row_index: None,
+        });
     }
 
     findings

@@ -476,12 +476,10 @@ fn get_field(rec: &csv::StringRecord, idx: usize) -> &str {
 fn parse_role(raw: &str) -> Result<u8, String> {
     let norm = raw.trim().to_ascii_lowercase();
     match norm.as_str() {
-        "" | "0" | "employee" | "user" | "staff" => Ok(0),
-        "2" | "enroller" => Ok(2),
-        "6" | "admin" => Ok(6),
-        "14" | "super admin" | "super_admin" | "superadmin" => Ok(14),
-        other => other
-            .parse::<u8>()
-            .map_err(|_| format!("Unrecognized role '{raw}'. Use Employee, Enroller, Admin, or Super Admin.")),
+        "" | "0" | "employee" | "user" | "user mode" | "usermode" | "staff" => Ok(0),
+        "14" | "super admin" | "super_admin" | "superadmin" | "admin" => Ok(14),
+        _ => Err(format!(
+            "Unrecognized role '{raw}'. BK100 Pro supports Employee (0) or Super Admin (14)."
+        )),
     }
 }

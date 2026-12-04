@@ -11,6 +11,7 @@ Item {
     signal openExport()
     signal openSettings()
     signal selectUsbRequested()
+    signal createNewUserDatRequested()
     signal exitRequested()
 
     ScrollView {
@@ -199,7 +200,7 @@ Item {
                 }
             }
 
-            // Footer with USB shortcut (when empty) and Exit button
+            // Footer with USB / New user.dat shortcuts (when empty) and Exit button
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 12
@@ -211,6 +212,15 @@ Item {
                     icon.name: appController.usbIconName
                     font.pointSize: TypeScale.body
                     onClicked: root.selectUsbRequested()
+                }
+
+                Button {
+                    visible: appController.viewState !== "loaded"
+                    Layout.minimumWidth: implicitWidth
+                    text: qsTr("Create New user.dat")
+                    icon.name: "document-new"
+                    font.pointSize: TypeScale.body
+                    onClicked: root.createNewUserDatRequested()
                 }
 
                 Item { Layout.fillWidth: true; Accessible.ignored: true }

@@ -27,6 +27,7 @@ class AppController : public QObject {
 
     // Session & Employee state
     Q_PROPERTY(QString viewState READ viewState NOTIFY sessionChanged)
+    Q_PROPERTY(bool isNewDatabase READ isNewDatabase NOTIFY sessionChanged)
     Q_PROPERTY(QString folderPath READ folderPath NOTIFY sessionChanged)
     Q_PROPERTY(QString folderDisplay READ folderDisplay NOTIFY sessionChanged)
     Q_PROPERTY(QString summaryText READ summaryText NOTIFY sessionChanged)
@@ -87,6 +88,7 @@ public:
     QObject* driveListModel() { return &drive_list_model_; }
 
     QString viewState() const { return view_state_; }
+    bool isNewDatabase() const { return is_new_database_; }
     QString folderPath() const { return folder_path_; }
     QString folderDisplay() const { return folder_display_; }
     QString summaryText() const { return summary_text_; }
@@ -145,10 +147,12 @@ public:
         const QString& filter);
     Q_INVOKABLE void openLocalBackupFolder();
     Q_INVOKABLE int utf8ByteLength(const QString& text) const;
+    Q_INVOKABLE void copyToClipboard(const QString& text) const;
     Q_INVOKABLE void clearStatusNotice();
 
     Q_INVOKABLE void detectDrives();
     Q_INVOKABLE QVariantMap loadFolder(const QString& folder);
+    Q_INVOKABLE QVariantMap createNewUserDat(const QString& folder = QString());
     Q_INVOKABLE QVariantMap reloadFolder();
     Q_INVOKABLE void clearSession();
 
@@ -181,6 +185,7 @@ public:
         const QString& card_str,
         int group);
     Q_INVOKABLE QVariantMap removeEmployee(int uid);
+    Q_INVOKABLE QVariantMap removeEmployees(const QVariantList& uids);
     Q_INVOKABLE QVariantMap undo();
     Q_INVOKABLE QVariantMap saveToUsb(const QString& target_dir);
 
@@ -202,6 +207,7 @@ public:
         const QString& dataset_key,
         const QString& format_key,
         const QString& target_path);
+    Q_INVOKABLE QVariantMap exportDpwhTemplateXls(const QString& target_path);
     Q_INVOKABLE QVariantMap exportDiagnosticReport(const QString& target_path);
 
 signals:
@@ -233,6 +239,7 @@ private:
     DriveListModel drive_list_model_;
 
     QString view_state_ = QStringLiteral("empty");
+    bool is_new_database_ = false;
     QString folder_path_;
     QString folder_display_;
     QString summary_text_ = QStringLiteral("No USB drive loaded");

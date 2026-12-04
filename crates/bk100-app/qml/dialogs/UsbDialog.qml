@@ -7,6 +7,7 @@ Dialog {
     id: root
 
     signal folderSelected(string folderPath)
+    signal createNewRequested(string targetFolder)
 
     parent: Overlay.overlay
     anchors.centerIn: parent
@@ -122,6 +123,20 @@ Dialog {
     }
 
     footer: DialogButtonBox {
+        Button {
+            text: qsTr("Create New user.dat")
+            icon.name: "document-new"
+            font.pointSize: TypeScale.body
+            DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+            onClicked: {
+                const item = root.selectedIndex >= 0
+                             ? appController.driveListModel.rowAt(root.selectedIndex)
+                             : null
+                root.createNewRequested(item && item.path ? item.path : "")
+                root.accept()
+            }
+        }
+
         Button {
             text: qsTr("Cancel")
             font.pointSize: TypeScale.body

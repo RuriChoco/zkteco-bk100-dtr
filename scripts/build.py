@@ -516,12 +516,20 @@ def cmd_report(args: argparse.Namespace) -> int:
         f"- **Commit:** `{short_sha}`",
         f"- **Prerelease:** `{args.prerelease}`",
         f"- **Built At:** `{utc_now()}`",
-        "",
-        "### Release Assets",
-        "",
-        "| File | Size | SHA-256 |",
-        "| :--- | :--- | :--- |",
     ]
+    if args.linux_status or args.windows_status:
+        linux_st = args.linux_status or "unknown"
+        win_st = args.windows_status or "unknown"
+        lines.append(f"- **Platform Builds:** Linux `{linux_st}`, Windows `{win_st}`")
+    lines.extend(
+        [
+            "",
+            "### Release Assets",
+            "",
+            "| File | Size | SHA-256 |",
+            "| :--- | :--- | :--- |",
+        ]
+    )
     for p in files:
         lines.append(f"| `{p.name}` | {format_size(p.stat().st_size)} | `{sha256_file(p)}` |")
 
@@ -589,6 +597,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_rep.add_argument("--release-tag", required=True)
     p_rep.add_argument("--prerelease", default="true")
     p_rep.add_argument("--build-number", default="1")
+    p_rep.add_argument("--linux-status", default="")
+    p_rep.add_argument("--windows-status", default="")
     p_rep.add_argument("--output", required=True)
     p_rep.add_argument("--step-summary", default=None)
     p_rep.set_defaults(func=cmd_report)

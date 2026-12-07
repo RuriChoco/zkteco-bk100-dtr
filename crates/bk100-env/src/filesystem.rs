@@ -13,23 +13,30 @@ pub struct UsbDrive {
     pub has_user_dat: bool,
 }
 
-/// Find a file in `dir` matching `filename` case-insensitively (FAT32 and Windows compatibility).
+/// Find a file in `dir` matching `filename` case-insensitively while preserving on-disk casing.
 pub fn find_file_case_insensitive(dir: &Path, filename: &str) -> Option<PathBuf> {
+    if let Ok(entries) = fs::read_dir(dir) {
+        let mut fallback: Option<PathBuf> = None;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                if name == filename {
+                    return Some(path);
+                }
+                if fallback.is_none() && name.eq_ignore_ascii_case(filename) {
+                    fallback = Some(path);
+                }
+            }
+        }
+        return fallback;
+    }
+
     let exact = dir.join(filename);
     if exact.is_file() {
         return Some(exact);
-    }
-    let entries = fs::read_dir(dir).ok()?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-            if name.eq_ignore_ascii_case(filename) {
-                return Some(path);
-            }
-        }
     }
     None
 }

@@ -13,4 +13,6 @@ cxx.workspace = true
 [build-dependencies]
 cxx-build.workspace = true
 cc.workspace = true
+
+[target.'cfg(not(target_os = "windows"))'.build-dependencies]
 pkg-config.workspace = true

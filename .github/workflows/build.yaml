@@ -141,11 +141,10 @@ jobs:
     needs: [meta, linux, windows]
     if: >-
       ${{
+        always() &&
         !cancelled() &&
         needs.meta.result == 'success' &&
         needs.meta.outputs.should_release == 'true' &&
-        (needs.linux.result == 'success' || needs.linux.result == 'skipped') &&
-        (needs.windows.result == 'success' || needs.windows.result == 'skipped') &&
         (needs.linux.result == 'success' || needs.windows.result == 'success')
       }}
     runs-on: ubuntu-24.04
@@ -176,6 +175,8 @@ jobs:
             --release-tag "${{ needs.meta.outputs.release_tag }}" \
             --prerelease "${{ needs.meta.outputs.prerelease }}" \
             --build-number "${{ needs.meta.outputs.build_number }}" \
+            --linux-status "${{ needs.linux.result }}" \
+            --windows-status "${{ needs.windows.result }}" \
             --output release_body.md \
             --step-summary "$GITHUB_STEP_SUMMARY"
 

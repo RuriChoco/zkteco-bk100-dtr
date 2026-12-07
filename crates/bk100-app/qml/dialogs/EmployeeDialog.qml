@@ -31,6 +31,7 @@ Dialog {
     property string validationSummary: ""
 
     readonly property var roleCodes: [0, 14]
+    readonly property bool isSuperAdmin: (roleCodes[roleCombo.currentIndex] ?? 0) === 14
     readonly property int nameByteLen: appController.utf8ByteLength(nameField.text.trim())
     readonly property int passByteLen: appController.utf8ByteLength(passwordField.text.trim())
     readonly property int idByteLen: appController.utf8ByteLength(userIdField.text.trim())
@@ -150,13 +151,15 @@ Dialog {
                 Layout.preferredWidth: 115
                 Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
                 horizontalAlignment: Text.AlignRight
-                text: qsTr("Passcode:")
+                text: root.isSuperAdmin ? qsTr("Passcode*:") : qsTr("Passcode:")
                 font.pointSize: TypeScale.body
             }
             TextField {
                 id: passwordField
                 Layout.fillWidth: true
-                placeholderText: qsTr("Optional, up to 8 digits")
+                placeholderText: root.isSuperAdmin
+                                 ? qsTr("Required for Super Admin (up to 8 digits)")
+                                 : qsTr("Optional, up to 8 digits")
                 font.pointSize: TypeScale.body
                 onTextChanged: root.runValidation()
             }
@@ -166,9 +169,13 @@ Dialog {
                 Layout.fillWidth: true
                 Layout.topMargin: -6
                 Layout.bottomMargin: 4
-                text: qsTr("%1 / 8 bytes").arg(root.passByteLen)
+                text: root.isSuperAdmin
+                      ? qsTr("Required numeric passcode for Super Admin (%1 / 8 bytes)").arg(root.passByteLen)
+                      : qsTr("%1 / 8 bytes").arg(root.passByteLen)
                 font.pointSize: TypeScale.caption
-                color: root.passByteLen > 8 ? Theme.errorFg : root.palette.placeholderText
+                color: (root.passByteLen > 8 || (root.isSuperAdmin && root.passByteLen === 0))
+                       ? Theme.errorFg
+                       : root.palette.placeholderText
             }
 
             // Row 5: RFID Card

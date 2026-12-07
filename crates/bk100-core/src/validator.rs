@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use crate::session::UsbBackupData;
 use crate::user_dat::{
     is_supported_privilege, UserRecord, BK100_RECOMMENDED_PIN2_DIGITS, MAX_NAME_BYTES,
-    MAX_PASSWORD_BYTES, MAX_PIN2_BYTES, USER_RECORD_SIZE,
+    MAX_PASSWORD_BYTES, MAX_PIN2_BYTES, PRIVILEGE_SUPER_ADMIN, USER_RECORD_SIZE,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -193,7 +193,20 @@ pub fn validate_backup(backup: &UsbBackupData) -> Vec<ValidationFinding> {
             });
         }
 
-        if !user.password.is_empty() {
+        let pass_trimmed = user.password.trim();
+        if user.privilege == PRIVILEGE_SUPER_ADMIN && pass_trimmed.is_empty() {
+            field_error_found = true;
+            findings.push(ValidationFinding {
+                severity: Severity::Error,
+                code: "SUPER_ADMIN_PASSWORD_REQUIRED".to_string(),
+                message: format!(
+                    "Employee ID '{}' is a Super Admin with no passcode. Enter a numeric passcode (up to {MAX_PASSWORD_BYTES} digits) to protect and unlock the BK100 Pro menu.",
+                    user.user_id
+                ),
+                uid: Some(user.uid),
+                row_index: Some(idx),
+            });
+        } else if !user.password.is_empty() {
             if user.password.len() > MAX_PASSWORD_BYTES {
                 field_error_found = true;
                 findings.push(ValidationFinding {
@@ -208,9 +221,21 @@ pub fn validate_backup(backup: &UsbBackupData) -> Vec<ValidationFinding> {
                 });
             }
             if !user.password.chars().all(|c| c.is_ascii_digit()) {
+                let is_admin = user.privilege == PRIVILEGE_SUPER_ADMIN;
+                if is_admin {
+                    field_error_found = true;
+                }
                 findings.push(ValidationFinding {
-                    severity: Severity::Warning,
-                    code: "NON_NUMERIC_PASSWORD".to_string(),
+                    severity: if is_admin {
+                        Severity::Error
+                    } else {
+                        Severity::Warning
+                    },
+                    code: if is_admin {
+                        "SUPER_ADMIN_NON_NUMERIC_PASSWORD".to_string()
+                    } else {
+                        "NON_NUMERIC_PASSWORD".to_string()
+                    },
                     message: format!(
                         "Employee ID '{}' passcode contains non-digits. Use digits only for the BK100 Pro keypad.",
                         user.user_id
@@ -501,7 +526,17 @@ pub fn validate_draft(
         });
     }
 
-    if !draft.password.is_empty() {
+    if draft.privilege == PRIVILEGE_SUPER_ADMIN && draft.password.trim().is_empty() {
+        findings.push(ValidationFinding {
+            severity: Severity::Error,
+            code: "SUPER_ADMIN_PASSWORD_REQUIRED".to_string(),
+            message: format!(
+                "Super Admin accounts require a numeric passcode (up to {MAX_PASSWORD_BYTES} digits) to protect and unlock the BK100 Pro menu. Enter a passcode."
+            ),
+            uid: Some(draft.uid),
+            row_index: None,
+        });
+    } else if !draft.password.is_empty() {
         if draft.password.len() > MAX_PASSWORD_BYTES {
             findings.push(ValidationFinding {
                 severity: Severity::Error,
@@ -514,9 +549,18 @@ pub fn validate_draft(
             });
         }
         if !draft.password.chars().all(|c| c.is_ascii_digit()) {
+            let is_admin = draft.privilege == PRIVILEGE_SUPER_ADMIN;
             findings.push(ValidationFinding {
-                severity: Severity::Warning,
-                code: "NON_NUMERIC_PASSWORD".to_string(),
+                severity: if is_admin {
+                    Severity::Error
+                } else {
+                    Severity::Warning
+                },
+                code: if is_admin {
+                    "SUPER_ADMIN_NON_NUMERIC_PASSWORD".to_string()
+                } else {
+                    "NON_NUMERIC_PASSWORD".to_string()
+                },
                 message: "Passcode contains non-digits; the BK100 Pro keypad accepts digits only."
                     .to_string(),
                 uid: Some(draft.uid),

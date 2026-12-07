@@ -82,7 +82,7 @@ Item {
                         Layout.preferredWidth: 230
                         Layout.alignment: Qt.AlignVCenter
                         text: qsTr("Open Employee Staff Data")
-                        icon.name: "user-available"
+                        icon.name: "system-users"
                         font.pointSize: TypeScale.body
                         onClicked: root.openEmployees()
                     }

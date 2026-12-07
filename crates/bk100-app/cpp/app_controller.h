@@ -3,6 +3,7 @@
 #include "models.h"
 
 #include <QObject>
+#include <QPalette>
 #include <QSettings>
 #include <QString>
 #include <QStringList>
@@ -129,6 +130,7 @@ public:
 
     QString themeMode() const { return theme_mode_; }
     void setThemeMode(const QString& mode);
+    void reapplyTheme();
     bool isDark() const { return is_dark_; }
     bool reducedMotion() const { return reduced_motion_; }
     void setReducedMotion(bool reduced);
@@ -289,6 +291,8 @@ private:
     bool is_dark_ = false;
     bool reduced_motion_ = false;
     QString default_export_format_ = QStringLiteral("csv");
+    QPalette system_palette_;
+    QString system_icon_theme_;
 };
 
 } // namespace bk100

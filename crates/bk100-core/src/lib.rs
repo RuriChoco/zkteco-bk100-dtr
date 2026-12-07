@@ -367,7 +367,7 @@ mod tests {
         modified.users.push(UserRecord {
             uid: 4,
             privilege: 14,
-            password: String::new(),
+            password: "123456".to_string(),
             name: "IT Admin".to_string(),
             card: 0,
             group: 2,
@@ -488,9 +488,10 @@ mod tests {
         assert!(session.is_new_database);
         assert_eq!(session.backup.as_ref().unwrap().users.len(), 0);
 
-        session
-            .add_user(UserDatTemplate::new_record(1, "101", "Alice Cruz", PRIVILEGE_SUPER_ADMIN))
-            .unwrap();
+        let mut admin_rec =
+            UserDatTemplate::new_record(1, "101", "Alice Cruz", PRIVILEGE_SUPER_ADMIN);
+        admin_rec.password = "246810".to_string();
+        session.add_user(admin_rec).unwrap();
         session
             .add_user(UserDatTemplate::new_record(2, "102", "Bob Reyes", PRIVILEGE_EMPLOYEE))
             .unwrap();
@@ -568,6 +569,43 @@ mod tests {
         assert!(text.contains("TOTAL UNDERTIME"));
         assert!(text.contains("xl/media/image1.png"));
         assert!(text.contains("xl/worksheets/sheet5.xml"));
+
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn super_admin_requires_numeric_passcode_in_validation_and_csv() {
+        use crate::user_dat::PRIVILEGE_SUPER_ADMIN;
+        use crate::user_template::UserDatTemplate;
+
+        let mut session = AppSession::new();
+        session.create_new_database(None).expect("create blank db");
+
+        // Blank password on Super Admin must fail add_user and validate_backup.
+        let blank_admin = UserDatTemplate::new_record(1, "1", "Administrator", PRIVILEGE_SUPER_ADMIN);
+        let err = session.add_user(blank_admin).unwrap_err();
+        assert!(err.contains("passcode"));
+
+        // Non-numeric password on Super Admin must also fail.
+        let mut alpha_admin =
+            UserDatTemplate::new_record(1, "1", "Administrator", PRIVILEGE_SUPER_ADMIN);
+        alpha_admin.password = "admin1".to_string();
+        assert!(session.add_user(alpha_admin).is_err());
+
+        // Numeric password succeeds cleanly.
+        let mut valid_admin =
+            UserDatTemplate::new_record(1, "1", "Administrator", PRIVILEGE_SUPER_ADMIN);
+        valid_admin.password = "12345678".to_string();
+        session.add_user(valid_admin).expect("valid super admin");
+
+        // CSV import of Super Admin without passcode must be rejected as an error row.
+        let temp = make_temp_dir("csv_admin_pw");
+        let csv_path = temp.join("admin_no_pw.csv");
+        fs::write(&csv_path, "employee_id,name,role,password\n2,No Pass Admin,Super Admin,\n")
+            .unwrap();
+        let preview = session.preview_csv(&csv_path).expect("preview csv");
+        assert_eq!(preview.error_count, 1);
+        assert!(session.commit_last_csv().is_err());
 
         let _ = fs::remove_dir_all(&temp);
     }

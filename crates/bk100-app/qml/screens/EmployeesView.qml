@@ -275,7 +275,7 @@ Item {
                 checkable: true
                 checked: root.showTechnicalDrawer
                 text: qsTr("Technical Details")
-                icon.name: "dialog-information"
+                icon.name: "help-about"
                 font.pointSize: TypeScale.body
                 onToggled: root.showTechnicalDrawer = checked
             }
@@ -464,33 +464,47 @@ Item {
                                     Layout.preferredWidth: root.colIdWidth
                                     text: userId
                                     font.pointSize: TypeScale.body
+                                    color: rowDelegate.highlighted
+                                           ? root.palette.highlightedText
+                                           : root.palette.windowText
                                     elide: Text.ElideRight
                                 }
                                 Label {
                                     Layout.fillWidth: true
                                     text: name.length > 0 ? name : qsTr("(No name set)")
                                     font.pointSize: TypeScale.body
+                                    color: rowDelegate.highlighted
+                                           ? root.palette.highlightedText
+                                           : root.palette.windowText
                                     elide: Text.ElideRight
                                 }
                                 Label {
                                     Layout.preferredWidth: root.colRoleWidth
                                     text: roleLabel
                                     font.pointSize: TypeScale.body
+                                    color: rowDelegate.highlighted
+                                           ? root.palette.highlightedText
+                                           : root.palette.windowText
                                     elide: Text.ElideRight
                                 }
                                 Label {
                                     Layout.preferredWidth: root.colBioWidth
                                     text: biometrics
                                     font.pointSize: TypeScale.body
+                                    color: rowDelegate.highlighted
+                                           ? root.palette.highlightedText
+                                           : root.palette.windowText
                                     elide: Text.ElideRight
                                 }
                                 Label {
                                     Layout.preferredWidth: root.colStatusWidth
                                     text: status
                                     font.pointSize: TypeScale.body
-                                    color: hasError
-                                           ? Theme.errorFg
-                                           : (hasWarning ? Theme.warningFg : root.palette.windowText)
+                                    color: rowDelegate.highlighted
+                                           ? root.palette.highlightedText
+                                           : (hasError
+                                              ? Theme.errorFg
+                                              : (hasWarning ? Theme.warningFg : root.palette.windowText))
                                     elide: Text.ElideRight
                                 }
                             }

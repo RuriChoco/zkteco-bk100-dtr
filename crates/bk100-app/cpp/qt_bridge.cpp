@@ -26,12 +26,22 @@ int launch_args_argc = 1;
 char app_arg0[] = "bk100-app";
 char* app_argv[] = {app_arg0, nullptr};
 
-void configure_style_and_app() {
-    if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE")) {
-        QQuickStyle::setStyle(QStringLiteral("Fusion"));
-    }
+void configure_app_metadata() {
     QApplication::setApplicationName(QStringLiteral("ZKTeco BK100Pro for DPWH R-IX"));
     QApplication::setOrganizationName(QStringLiteral("DPWH-RIX"));
+}
+
+void configure_quick_style() {
+    // Set after QApplication init so desktop platform themes (such as KDE Plasma) do not
+    // override Qt Quick Controls into org.kde.desktop, which ignores runtime dark palettes.
+    if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE")) {
+#ifdef Q_OS_WIN
+        QQuickStyle::setStyle(QStringLiteral("FluentWinUI3"));
+        QQuickStyle::setFallbackStyle(QStringLiteral("Fusion"));
+#else
+        QQuickStyle::setStyle(QStringLiteral("Fusion"));
+#endif
+    }
 }
 
 void ensure_icon_theme() {
@@ -47,9 +57,9 @@ void ensure_icon_theme() {
 
 std::int32_t run_qt_app(rust::Str initial_folder) {
     qInitResources_bk100_qml();
-    configure_style_and_app();
+    configure_app_metadata();
     QApplication app(launch_args_argc, app_argv);
-    ensure_icon_theme();
+    configure_quick_style();
     ensure_icon_theme();
 
     const QString folder =
@@ -77,6 +87,9 @@ std::int32_t run_qt_app(rust::Str initial_folder) {
         std::cerr << "Failed to load QML root Main.qml\n";
         return 1;
     }
+    // Re-apply palette after ApplicationWindow exists so Qt Fusion inherits BrightText/ButtonText
+    // instead of KDE platform theme defaults on first launch.
+    controller.reapplyTheme();
     return app.exec();
 }
 
@@ -86,8 +99,9 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
     if (qgetenv("QT_QPA_PLATFORM") == "offscreen") {
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
     }
-    configure_style_and_app();
+    configure_app_metadata();
     QApplication app(launch_args_argc, app_argv);
+    configure_quick_style();
     ensure_icon_theme();
 
     const QString folder =
@@ -134,6 +148,7 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
     };
 
     window->show();
+    controller.reapplyTheme();
     pump();
 
     if (window->property("currentScreen").toString() != QLatin1String("home")) {
@@ -213,12 +228,25 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
     pump();
     std::cout << "PASS: EmployeeDialog -> form layout captured cleanly\n";
 
-    // Inline duplicate validation + Add + Edit + Remove + Undo
+    // Inline duplicate validation + Super Admin passcode guard + Add + Edit + Remove + Undo
     const QVariantMap dup_check =
         controller.validateDraft(false, 0, controller.nextSafeUid(), QStringLiteral("9999"),
                                  QStringLiteral("Dup Check"), 0, QString(), QString(), 1);
     if (!dup_check.value(QStringLiteral("hasErrors")).toBool()) {
         return fail("Expected duplicate Employee ID 9999 to fail inline validation");
+    }
+    const QVariantMap admin_no_pw =
+        controller.validateDraft(false, 0, controller.nextSafeUid(), QStringLiteral("500"),
+                                 QStringLiteral("Administrator"), 14, QString(), QString(), 1);
+    if (!admin_no_pw.value(QStringLiteral("hasErrors")).toBool()) {
+        return fail("Expected Super Admin without passcode to fail inline validation");
+    }
+    if (controller
+            .addEmployee(controller.nextSafeUid(), QStringLiteral("500"),
+                         QStringLiteral("Administrator"), 14, QString(), QString(), 1)
+            .value(QStringLiteral("ok"))
+            .toBool()) {
+        return fail("Expected addEmployee to reject Super Admin without passcode");
     }
     const int added_uid = controller.nextSafeUid();
     if (!controller.addEmployee(added_uid, QStringLiteral("1001"), QStringLiteral("Maria Santos"),
@@ -362,10 +390,15 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
         fs::copy_options::overwrite_existing);
     std::cout << "PASS: Export screen -> CSV, XLSX, DPWH Official DTR, and embedded dtr.xls verified\n";
 
-    // Navigate to Settings and verify device health + diagnostic report
+    // Navigate to Settings and verify device health, dark mode rendering, and diagnostic report
     window->setProperty("currentScreen", QStringLiteral("settings"));
     pump();
     window->grabWindow().save(out_path + QStringLiteral("/06_settings.png"));
+    controller.setThemeMode(QStringLiteral("dark"));
+    pump();
+    window->grabWindow().save(out_path + QStringLiteral("/10_settings_dark.png"));
+    controller.setThemeMode(QStringLiteral("light"));
+    pump();
     if (controller.configViewState() != QLatin1String("loaded") ||
         controller.configDeviceSerial().isEmpty()) {
         return fail("Settings device health snapshot missing");
@@ -376,7 +409,8 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
              .toBool()) {
         return fail("Diagnostic report export failed");
     }
-    std::cout << "PASS: Settings screen -> device health and diagnostic export verified\n";
+    std::cout << "PASS: Settings screen -> device health, dark mode, and diagnostic export verified (style="
+              << QQuickStyle::name().toStdString() << ")\n";
 
     // Verify Create New user.dat workflow from template
     const fs::path new_db_dir = temp_dir / "new_usb";

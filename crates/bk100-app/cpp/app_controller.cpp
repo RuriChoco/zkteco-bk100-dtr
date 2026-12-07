@@ -1,17 +1,20 @@
 #include "app_controller.h"
 
+#include <QApplication>
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QDir>
+#include <QEvent>
 #include <QFileDialog>
 #include <QFontDatabase>
 #include <QGuiApplication>
-#include <vector>
 #include <QIcon>
 #include <QMap>
 #include <QPalette>
 #include <QStandardPaths>
 #include <QStyleHints>
+#include <QWindow>
+#include <vector>
 
 namespace bk100 {
 
@@ -25,7 +28,9 @@ QString r2q(const rust::String& s) {
 
 AppController::AppController(const QString& initial_folder, QObject* parent)
     : QObject(parent),
-      settings_(QStringLiteral("DPWH-RIX"), QStringLiteral("ZKTeco-BK100Pro")) {
+      settings_(QStringLiteral("DPWH-RIX"), QStringLiteral("ZKTeco-BK100Pro")),
+      system_palette_(QApplication::palette()),
+      system_icon_theme_(QIcon::themeName()) {
     local_backup_dir_ = r2q(rust_local_backup_dir());
     mono_font_family_ = QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
     for (const char* candidate : {
@@ -94,51 +99,115 @@ void AppController::applyColorScheme() {
 #endif
     }
 
-    // Apply standard Qt Fusion light/dark QPalette so explicit mode switches work on all platforms.
+    // Apply complete QPalette across Active, Inactive, and Disabled groups via QApplication
+    // so every Qt Quick Control (ToolBar, Button, ComboBox, CheckBox, GroupBox, Label, Menu) updates.
+    QPalette active_pal = system_palette_;
     if (theme_mode_ == QLatin1String("system")) {
-        QGuiApplication::setPalette(QPalette());
+        active_pal = system_palette_;
+        // Qt 6 Fusion uses BrightText for highlighted/checked button icons while keeping a
+        // light button surface; match ButtonText in light themes so icons stay readable.
+        if (!next_dark) {
+            active_pal.setColor(
+                QPalette::BrightText, active_pal.color(QPalette::Active, QPalette::ButtonText));
+        }
     } else if (next_dark) {
         QPalette p;
-        p.setColor(QPalette::Window, QColor(0x1F, 0x24, 0x2B));
-        p.setColor(QPalette::WindowText, QColor(0xF3, 0xF4, 0xF6));
-        p.setColor(QPalette::Base, QColor(0x15, 0x19, 0x1E));
-        p.setColor(QPalette::AlternateBase, QColor(0x1E, 0x23, 0x2A));
+        const QColor window_bg(0x1F, 0x24, 0x2B);
+        const QColor base_bg(0x15, 0x19, 0x1E);
+        const QColor alt_bg(0x1C, 0x21, 0x28);
+        const QColor button_bg(0x2B, 0x31, 0x3A);
+        const QColor text_fg(0xF3, 0xF4, 0xF6);
+        const QColor muted_fg(0x9C, 0xA3, 0xAF);
+        const QColor disabled_fg(0x6B, 0x72, 0x80);
+        const QColor accent_bg(0x25, 0x63, 0xEB);
+
+        p.setColor(QPalette::Window, window_bg);
+        p.setColor(QPalette::WindowText, text_fg);
+        p.setColor(QPalette::Base, base_bg);
+        p.setColor(QPalette::AlternateBase, alt_bg);
         p.setColor(QPalette::ToolTipBase, QColor(0x26, 0x2B, 0x33));
-        p.setColor(QPalette::ToolTipText, QColor(0xF3, 0xF4, 0xF6));
-        p.setColor(QPalette::Text, QColor(0xF3, 0xF4, 0xF6));
-        p.setColor(QPalette::Button, QColor(0x2B, 0x31, 0x3A));
-        p.setColor(QPalette::ButtonText, QColor(0xF3, 0xF4, 0xF6));
+        p.setColor(QPalette::ToolTipText, text_fg);
+        p.setColor(QPalette::Text, text_fg);
+        p.setColor(QPalette::Button, button_bg);
+        p.setColor(QPalette::ButtonText, text_fg);
         p.setColor(QPalette::BrightText, Qt::white);
-        p.setColor(QPalette::Light, QColor(0x3B, 0x42, 0x4D));
-        p.setColor(QPalette::Midlight, QColor(0x32, 0x38, 0x42));
-        p.setColor(QPalette::Mid, QColor(0x22, 0x27, 0x2E));
-        p.setColor(QPalette::Dark, QColor(0x12, 0x15, 0x1A));
+        p.setColor(QPalette::Light, QColor(0x4B, 0x55, 0x63));
+        p.setColor(QPalette::Midlight, QColor(0x3B, 0x42, 0x4D));
+        p.setColor(QPalette::Mid, QColor(0x52, 0x5B, 0x68));
+        p.setColor(QPalette::Dark, QColor(0x3F, 0x47, 0x54));
         p.setColor(QPalette::Shadow, QColor(0x0B, 0x0D, 0x10));
-        p.setColor(QPalette::Highlight, QColor(0x25, 0x63, 0xEB));
+        p.setColor(QPalette::Highlight, accent_bg);
         p.setColor(QPalette::HighlightedText, Qt::white);
-        p.setColor(QPalette::PlaceholderText, QColor(0x9C, 0xA3, 0xAF));
-        p.setColor(QPalette::Disabled, QPalette::WindowText, QColor(0x6B, 0x72, 0x80));
-        p.setColor(QPalette::Disabled, QPalette::Text, QColor(0x6B, 0x72, 0x80));
-        p.setColor(QPalette::Disabled, QPalette::ButtonText, QColor(0x6B, 0x72, 0x80));
-        QGuiApplication::setPalette(p);
+        p.setColor(QPalette::Link, QColor(0x60, 0xA5, 0xFA));
+        p.setColor(QPalette::LinkVisited, QColor(0x93, 0xC5, 0xFD));
+        p.setColor(QPalette::PlaceholderText, muted_fg);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+        p.setColor(QPalette::Accent, accent_bg);
+#endif
+        p.setColor(QPalette::Disabled, QPalette::WindowText, disabled_fg);
+        p.setColor(QPalette::Disabled, QPalette::Text, disabled_fg);
+        p.setColor(QPalette::Disabled, QPalette::ButtonText, disabled_fg);
+        p.setColor(QPalette::Disabled, QPalette::Button, QColor(0x23, 0x28, 0x30));
+        p.setColor(QPalette::Disabled, QPalette::Base, QColor(0x1A, 0x1E, 0x24));
+        p.setColor(QPalette::Disabled, QPalette::Highlight, QColor(0x37, 0x41, 0x51));
+        active_pal = p;
     } else {
         QPalette p;
-        p.setColor(QPalette::Window, QColor(0xEF, 0xEF, 0xEF));
-        p.setColor(QPalette::WindowText, QColor(0x11, 0x18, 0x27));
+        const QColor window_bg(0xEF, 0xEF, 0xEF);
+        const QColor text_fg(0x11, 0x18, 0x27);
+        const QColor muted_fg(0x4B, 0x55, 0x63);
+        const QColor disabled_fg(0x9C, 0xA3, 0xAF);
+        const QColor accent_bg(0x1D, 0x4E, 0xD8);
+
+        p.setColor(QPalette::Window, window_bg);
+        p.setColor(QPalette::WindowText, text_fg);
         p.setColor(QPalette::Base, Qt::white);
         p.setColor(QPalette::AlternateBase, QColor(0xF8, 0xFA, 0xFC));
         p.setColor(QPalette::ToolTipBase, Qt::white);
-        p.setColor(QPalette::ToolTipText, QColor(0x11, 0x18, 0x27));
-        p.setColor(QPalette::Text, QColor(0x11, 0x18, 0x27));
-        p.setColor(QPalette::Button, QColor(0xEF, 0xEF, 0xEF));
-        p.setColor(QPalette::ButtonText, QColor(0x11, 0x18, 0x27));
-        p.setColor(QPalette::Highlight, QColor(0x1D, 0x4E, 0xD8));
+        p.setColor(QPalette::ToolTipText, text_fg);
+        p.setColor(QPalette::Text, text_fg);
+        p.setColor(QPalette::Button, window_bg);
+        p.setColor(QPalette::ButtonText, text_fg);
+        p.setColor(QPalette::BrightText, text_fg);
+        p.setColor(QPalette::Light, Qt::white);
+        p.setColor(QPalette::Midlight, QColor(0xE5, 0xE7, 0xEB));
+        p.setColor(QPalette::Mid, QColor(0xD1, 0xD5, 0xDB));
+        p.setColor(QPalette::Dark, QColor(0x9C, 0xA3, 0xAF));
+        p.setColor(QPalette::Shadow, QColor(0x6B, 0x72, 0x80));
+        p.setColor(QPalette::Highlight, accent_bg);
         p.setColor(QPalette::HighlightedText, Qt::white);
-        p.setColor(QPalette::PlaceholderText, QColor(0x4B, 0x55, 0x63));
-        p.setColor(QPalette::Disabled, QPalette::WindowText, QColor(0x9C, 0xA3, 0xAF));
-        p.setColor(QPalette::Disabled, QPalette::Text, QColor(0x9C, 0xA3, 0xAF));
-        p.setColor(QPalette::Disabled, QPalette::ButtonText, QColor(0x9C, 0xA3, 0xAF));
-        QGuiApplication::setPalette(p);
+        p.setColor(QPalette::Link, accent_bg);
+        p.setColor(QPalette::LinkVisited, QColor(0x43, 0x38, 0xCA));
+        p.setColor(QPalette::PlaceholderText, muted_fg);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+        p.setColor(QPalette::Accent, accent_bg);
+#endif
+        p.setColor(QPalette::Disabled, QPalette::WindowText, disabled_fg);
+        p.setColor(QPalette::Disabled, QPalette::Text, disabled_fg);
+        p.setColor(QPalette::Disabled, QPalette::ButtonText, disabled_fg);
+        active_pal = p;
+    }
+
+#ifndef Q_OS_WIN
+    if (theme_mode_ == QLatin1String("system")) {
+        if (!system_icon_theme_.isEmpty()) {
+            QIcon::setThemeName(system_icon_theme_);
+        }
+    } else if (next_dark) {
+        if (QDir(QStringLiteral("/usr/share/icons/breeze-dark")).exists()) {
+            QIcon::setThemeName(QStringLiteral("breeze-dark"));
+        }
+    } else {
+        if (QDir(QStringLiteral("/usr/share/icons/breeze")).exists()) {
+            QIcon::setThemeName(QStringLiteral("breeze"));
+        }
+    }
+#endif
+
+    QApplication::setPalette(active_pal);
+    for (QWindow* win : QGuiApplication::allWindows()) {
+        QEvent ev(QEvent::ApplicationPaletteChange);
+        QCoreApplication::sendEvent(win, &ev);
     }
 
     if (is_dark_ != next_dark) {
@@ -156,6 +225,10 @@ void AppController::setThemeMode(const QString& mode) {
     }
     theme_mode_ = norm;
     settings_.setValue(QStringLiteral("themeMode"), theme_mode_);
+    applyColorScheme();
+}
+
+void AppController::reapplyTheme() {
     applyColorScheme();
 }
 

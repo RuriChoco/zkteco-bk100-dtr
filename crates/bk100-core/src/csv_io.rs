@@ -7,7 +7,10 @@ use std::path::Path;
 use bk100_env::encoding::{decode_text_lossy, normalize_line_endings};
 
 use crate::session::UsbBackupData;
-use crate::user_dat::{role_label, UserRecord, MAX_NAME_BYTES, MAX_PASSWORD_BYTES, MAX_PIN2_BYTES};
+use crate::user_dat::{
+    role_label, UserRecord, MAX_NAME_BYTES, MAX_PASSWORD_BYTES, MAX_PIN2_BYTES,
+    PRIVILEGE_SUPER_ADMIN,
+};
 use crate::validator::{validate_backup, ValidationFinding};
 use crate::CoreError;
 
@@ -247,15 +250,35 @@ pub fn import_roster_csv(
 
         if let Some(&existing_idx) = index_by_pin2.get(&user_id) {
             let existing = &merged[existing_idx];
+            let effective_password = if col_map.password.is_some() {
+                password
+            } else {
+                existing.password.clone()
+            };
+            if privilege == PRIVILEGE_SUPER_ADMIN
+                && (effective_password.is_empty()
+                    || !effective_password.chars().all(|c| c.is_ascii_digit()))
+            {
+                error_count += 1;
+                preview_rows.push(CsvPreviewRow {
+                    row_number: row_num,
+                    action: CsvRowAction::Error,
+                    uid: Some(existing.uid),
+                    user_id,
+                    name,
+                    role_label: role_label(privilege),
+                    message: format!(
+                        "Row {row_num}: Super Admin accounts require a numeric passcode (up to {MAX_PASSWORD_BYTES} digits)."
+                    ),
+                    record: None,
+                });
+                continue;
+            }
             // Preserve internal UID and timezone slots so biometrics stay linked.
             let updated = UserRecord {
                 uid: existing.uid,
                 privilege,
-                password: if col_map.password.is_some() {
-                    password
-                } else {
-                    existing.password.clone()
-                },
+                password: effective_password,
                 name,
                 card: if col_map.card.is_some() {
                     card
@@ -283,6 +306,24 @@ pub fn import_roster_csv(
                 record: Some(updated),
             });
         } else {
+            if privilege == PRIVILEGE_SUPER_ADMIN
+                && (password.is_empty() || !password.chars().all(|c| c.is_ascii_digit()))
+            {
+                error_count += 1;
+                preview_rows.push(CsvPreviewRow {
+                    row_number: row_num,
+                    action: CsvRowAction::Error,
+                    uid: None,
+                    user_id,
+                    name,
+                    role_label: role_label(privilege),
+                    message: format!(
+                        "Row {row_num}: Super Admin accounts require a numeric passcode (up to {MAX_PASSWORD_BYTES} digits)."
+                    ),
+                    record: None,
+                });
+                continue;
+            }
             while used_uids.contains(&next_uid) && next_uid < u16::MAX {
                 next_uid += 1;
             }

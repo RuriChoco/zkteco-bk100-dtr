@@ -223,7 +223,7 @@ Item {
                                 text: root.showDetailedChecks
                                       ? qsTr("Hide Detailed Checks")
                                       : qsTr("Show Detailed Checks")
-                                icon.name: "dialog-information"
+                                icon.name: "help-about"
                                 font.pointSize: TypeScale.body
                                 onToggled: root.showDetailedChecks = checked
                             }

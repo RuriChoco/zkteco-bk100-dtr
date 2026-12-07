@@ -52,6 +52,9 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         build.flag("/Zc:__cplusplus");
         build.flag("/permissive-");
+    } else if build.get_compiler().is_like_gnu() {
+        // Generated cxx::Vec<T>::Vec() passes uninitialized `this` to a const* Rust init stub, triggering a GCC false positive.
+        build.flag("-Wno-maybe-uninitialized");
     }
 
     for inc in &qt_cfg.include_paths {

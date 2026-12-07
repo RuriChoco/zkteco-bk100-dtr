@@ -19,24 +19,25 @@ ColumnLayout {
 
     Pane {
         id: barPane
-        Layout.fillWidth: true
         topPadding: 5
         bottomPadding: 5
         leftPadding: 12
         rightPadding: 12
+        Layout.fillWidth: true
         Accessible.role: Accessible.ToolBar
         Accessible.name: qsTr("Top Navigation and USB Source Bar")
 
         RowLayout {
+            anchors.fill: parent
             spacing: 8
 
             ToolButton {
                 id: backButton
                 visible: root.showBackButton
-                Layout.minimumWidth: implicitWidth
                 text: qsTr("Home")
                 icon.name: "go-home"
                 font.pointSize: TypeScale.body
+                Layout.minimumWidth: implicitWidth
                 onClicked: root.backRequested()
             }
 
@@ -53,12 +54,12 @@ ColumnLayout {
             }
 
             Label {
-                Layout.fillWidth: true
                 text: root.folderDisplay.length > 0
                       ? root.folderDisplay
                       : qsTr("No USB drive loaded")
                 font.pointSize: TypeScale.body
                 elide: Text.ElideMiddle
+                Layout.fillWidth: true
             }
 
             Label {
@@ -69,27 +70,27 @@ ColumnLayout {
             }
 
             ToolButton {
-                Layout.minimumWidth: implicitWidth
                 text: qsTr("Select USB Drive...")
                 icon.name: appController.usbIconName
                 font.pointSize: TypeScale.body
+                Layout.minimumWidth: implicitWidth
                 onClicked: root.selectUsbRequested()
             }
 
             ToolButton {
-                Layout.minimumWidth: implicitWidth
                 text: qsTr("Refresh")
                 icon.name: "view-refresh"
                 font.pointSize: TypeScale.body
+                Layout.minimumWidth: implicitWidth
                 onClicked: root.refreshRequested()
             }
         }
     }
 
     Rectangle {
-        Layout.fillWidth: true
         implicitHeight: 1
         color: barPane.palette.mid
+        Layout.fillWidth: true
         Accessible.ignored: true
     }
 }

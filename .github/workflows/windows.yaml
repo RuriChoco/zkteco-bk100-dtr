@@ -1,0 +1,151 @@
+name: Windows Build (Windows 2022)
+
+on:
+  workflow_call:
+    inputs:
+      version_label:
+        required: false
+        type: string
+        default: ""
+      build_number:
+        required: false
+        type: string
+        default: "0"
+      short_sha:
+        required: false
+        type: string
+        default: "local"
+      profile:
+        required: false
+        type: string
+        default: "release"
+      clean_cache:
+        required: false
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "Cargo build profile"
+        required: false
+        type: choice
+        default: "release"
+        options:
+          - release
+          - debug
+      clean_cache:
+        description: "Skip restoring Cargo and Qt caches"
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  build-windows:
+    name: "Build & Verify (Windows x86_64)"
+    runs-on: windows-2022
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Configure MSVC Developer Command Prompt
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install Qt 6 (MSVC 2022 64-bit)
+        id: install-qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          host: "windows"
+          target: "desktop"
+          arch: "win64_msvc2022_64"
+          modules: "qtshadertools"
+          cache: ${{ inputs.clean_cache != true }}
+
+      - name: Export QT6_DIR environment variable
+        shell: pwsh
+        run: |
+          $qtPath = $env:QT_ROOT_DIR
+          if ([string]::IsNullOrWhiteSpace($qtPath)) {
+            $qtPath = $env:Qt6_DIR
+          }
+          if ([string]::IsNullOrWhiteSpace($qtPath)) {
+            $qmake = Get-Command qmake -ErrorAction SilentlyContinue
+            if ($qmake) {
+              $qtPath = (& $qmake.Source -query QT_INSTALL_PREFIX).Trim()
+            }
+          }
+          if ([string]::IsNullOrWhiteSpace($qtPath) -or -not (Test-Path $qtPath)) {
+            Write-Error "Unable to resolve Qt 6 installation directory from QT_ROOT_DIR, Qt6_DIR, or qmake."
+            exit 1
+          }
+          Write-Host "Resolved QT6_DIR=$qtPath"
+          "QT6_DIR=$qtPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "$qtPath\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Cache Cargo dependencies & target
+        if: ${{ inputs.clean_cache != true }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: windows-cargo-${{ inputs.profile || 'release' }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            windows-cargo-${{ inputs.profile || 'release' }}-
+            windows-cargo-
+
+      - name: Inspect toolchain & run Rust unit tests
+        shell: pwsh
+        run: python scripts/build.py check --locked --verbose
+
+      - name: Compile Windows application
+        shell: pwsh
+        run: |
+          python scripts/build.py build `
+            --profile "${{ inputs.profile || 'release' }}" `
+            --locked `
+            --verbose
+
+      - name: Run headless Qt 6 UI verification
+        shell: pwsh
+        run: |
+          python scripts/build.py verify-ui `
+            --profile "${{ inputs.profile || 'release' }}" `
+            --out-dir "${{ runner.temp }}\ui_verify_windows"
+
+      - name: Package portable Windows zip with windeployqt
+        shell: pwsh
+        run: |
+          python scripts/build.py package `
+            --platform windows `
+            --profile "${{ inputs.profile || 'release' }}" `
+            --version "${{ inputs.version_label || format('manual-{0}', github.run_number) }}" `
+            --dist-dir "${{ runner.temp }}\dist" `
+            --release-dir "${{ runner.temp }}\release" `
+            --step-summary "$env:GITHUB_STEP_SUMMARY"
+
+      - name: Upload Windows release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: ${{ runner.temp }}\release\*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload Windows UI verification screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-verify-windows-${{ inputs.build_number || github.run_number }}-${{ inputs.short_sha || 'run' }}
+          path: ${{ runner.temp }}\ui_verify_windows\
+          if-no-files-found: ignore
+          retention-days: 7

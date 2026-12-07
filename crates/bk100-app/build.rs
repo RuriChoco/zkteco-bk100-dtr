@@ -15,6 +15,8 @@ fn main() {
     println!("cargo:rerun-if-changed=qml/Bk100/Theme/qmldir");
     emit_qml_rerun_watches(Path::new("qml"));
     println!("cargo:rerun-if-env-changed=QT6_DIR");
+    println!("cargo:rerun-if-env-changed=QT_ROOT_DIR");
+    println!("cargo:rerun-if-env-changed=Qt6_DIR");
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let qt_cfg = discover_qt6();
@@ -45,6 +47,12 @@ fn main() {
         .file(&qrc_cpp)
         .include("cpp")
         .std("c++20");
+
+    // Qt 6 headers on MSVC require /Zc:__cplusplus so __cplusplus reports C++20 instead of 199711L.
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        build.flag("/Zc:__cplusplus");
+        build.flag("/permissive-");
+    }
 
     for inc in &qt_cfg.include_paths {
         build.include(inc);
@@ -93,7 +101,11 @@ fn discover_qt6() -> QtLinkConfig {
     ];
 
     #[cfg(target_os = "windows")]
-    if let Ok(qt_dir) = env::var("QT6_DIR") {
+    if let Some(qt_dir) = env::var("QT6_DIR")
+        .ok()
+        .or_else(|| env::var("QT_ROOT_DIR").ok())
+        .or_else(|| env::var("Qt6_DIR").ok())
+    {
         let qt_root = PathBuf::from(qt_dir);
         let inc = qt_root.join("include");
         let mut include_paths = vec![inc.clone()];
@@ -189,7 +201,11 @@ fn find_qt_tool(tool: &str) -> PathBuf {
         }
     }
 
-    if let Ok(qt_dir) = env::var("QT6_DIR") {
+    if let Some(qt_dir) = env::var("QT6_DIR")
+        .ok()
+        .or_else(|| env::var("QT_ROOT_DIR").ok())
+        .or_else(|| env::var("Qt6_DIR").ok())
+    {
         for sub in ["bin", "libexec"] {
             let candidate = PathBuf::from(&qt_dir).join(sub).join(&exe_name);
             if candidate.is_file() {
@@ -246,16 +262,19 @@ fn emit_qt6_link_flags(cfg: QtLinkConfig) {
 }
 
 fn query_qmake6_var(var: &str) -> Option<PathBuf> {
-    let out = Command::new("qmake6").args(["-query", var]).output().ok()?;
-    if !out.status.success() {
-        return None;
+    for bin in ["qmake6", "qmake"] {
+        let Ok(out) = Command::new(bin).args(["-query", var]).output() else {
+            continue;
+        };
+        if !out.status.success() {
+            continue;
+        }
+        let path = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+        if path.exists() {
+            return Some(path);
+        }
     }
-    let path = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
-    if path.exists() {
-        Some(path)
-    } else {
-        None
-    }
+    None
 }
 
 fn query_qmake6_dirs() -> Option<(PathBuf, PathBuf)> {

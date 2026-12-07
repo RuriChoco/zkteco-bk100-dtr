@@ -1,0 +1,134 @@
+name: Linux Build (Ubuntu 24.04)
+
+on:
+  workflow_call:
+    inputs:
+      version_label:
+        required: false
+        type: string
+        default: ""
+      build_number:
+        required: false
+        type: string
+        default: "0"
+      short_sha:
+        required: false
+        type: string
+        default: "local"
+      profile:
+        required: false
+        type: string
+        default: "release"
+      clean_cache:
+        required: false
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "Cargo build profile"
+        required: false
+        type: choice
+        default: "release"
+        options:
+          - release
+          - debug
+      clean_cache:
+        description: "Skip restoring Cargo cache"
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  build-linux:
+    name: "Build & Verify (Linux x86_64)"
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Ubuntu 24.04 Qt 6 & C++20 dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            libegl1 \
+            libfontconfig1 \
+            libgl-dev \
+            libxcb-cursor0 \
+            libxkbcommon-dev \
+            pkg-config \
+            python3 \
+            qml6-module-qtqml-workerscript \
+            qml6-module-qtquick \
+            qml6-module-qtquick-controls \
+            qml6-module-qtquick-effects \
+            qml6-module-qtquick-layouts \
+            qml6-module-qtquick-templates \
+            qml6-module-qtquick-window \
+            qt6-base-dev \
+            qt6-base-dev-tools \
+            qt6-declarative-dev \
+            qt6-declarative-dev-tools
+
+      - name: Cache Cargo dependencies & target
+        if: ${{ inputs.clean_cache != true }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: linux-cargo-${{ inputs.profile || 'release' }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            linux-cargo-${{ inputs.profile || 'release' }}-
+            linux-cargo-
+
+      - name: Inspect toolchain & run Rust unit tests
+        run: python3 scripts/build.py check --locked --verbose
+
+      - name: Compile Linux application
+        run: |
+          python3 scripts/build.py build \
+            --profile "${{ inputs.profile || 'release' }}" \
+            --locked \
+            --verbose
+
+      - name: Run headless Qt 6 UI verification
+        run: |
+          python3 scripts/build.py verify-ui \
+            --profile "${{ inputs.profile || 'release' }}" \
+            --out-dir "${{ runner.temp }}/ui_verify_linux"
+
+      - name: Package Linux release archive
+        run: |
+          python3 scripts/build.py package \
+            --platform linux \
+            --profile "${{ inputs.profile || 'release' }}" \
+            --version "${{ inputs.version_label || format('manual-{0}', github.run_number) }}" \
+            --dist-dir "${{ runner.temp }}/dist" \
+            --release-dir "${{ runner.temp }}/release" \
+            --step-summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Linux release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: ${{ runner.temp }}/release/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload Linux UI verification screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-verify-linux-${{ inputs.build_number || github.run_number }}-${{ inputs.short_sha || 'run' }}
+          path: ${{ runner.temp }}/ui_verify_linux/
+          if-no-files-found: ignore
+          retention-days: 7

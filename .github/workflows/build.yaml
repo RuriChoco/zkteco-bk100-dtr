@@ -1,0 +1,195 @@
+name: Build & Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "*"
+      - "!ci-*"
+  pull_request:
+    branches:
+      - main
+    paths-ignore:
+      - "**.md"
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "Cargo build profile"
+        required: false
+        type: choice
+        default: "release"
+        options:
+          - release
+          - debug
+      run_linux:
+        description: "Build Linux x86_64 package"
+        required: false
+        type: boolean
+        default: true
+      run_windows:
+        description: "Build Windows x86_64 package"
+        required: false
+        type: boolean
+        default: true
+      clean_cache:
+        description: "Skip restoring Cargo and Qt caches"
+        required: false
+        type: boolean
+        default: false
+      publish_release:
+        description: "Publish GitHub Release (auto skips on PR)"
+        required: false
+        type: choice
+        default: "auto"
+        options:
+          - auto
+          - "true"
+          - "false"
+      prerelease:
+        description: "Mark GitHub Release as prerelease (auto marks branch/dispatch and pre-tags)"
+        required: false
+        type: choice
+        default: "auto"
+        options:
+          - auto
+          - "true"
+          - "false"
+      release_tag:
+        description: "Optional custom GitHub Release tag (auto-generated if empty)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  meta:
+    name: "Resolve Metadata"
+    runs-on: ubuntu-24.04
+    outputs:
+      crate_version: ${{ steps.resolve.outputs.crate_version }}
+      version_label: ${{ steps.resolve.outputs.version_label }}
+      build_number: ${{ steps.resolve.outputs.build_number }}
+      short_sha: ${{ steps.resolve.outputs.short_sha }}
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
+      release_name: ${{ steps.resolve.outputs.release_name }}
+      prerelease: ${{ steps.resolve.outputs.prerelease }}
+      should_release: ${{ steps.resolve.outputs.should_release }}
+      has_token_keys: ${{ steps.resolve.outputs.has_token_keys }}
+      token_source: ${{ steps.resolve.outputs.token_source }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve metadata & verify release token
+        id: resolve
+        env:
+          TOKEN_KEYS: ${{ secrets.TOKEN_KEYS }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_PUBLISH_RELEASE: ${{ inputs.publish_release || 'auto' }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease || 'auto' }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          args=(
+            metadata
+            --check-env-key TOKEN_KEYS
+            --publish-release "$INPUT_PUBLISH_RELEASE"
+            --prerelease "$INPUT_PRERELEASE"
+            --github-output "$GITHUB_OUTPUT"
+            --step-summary "$GITHUB_STEP_SUMMARY"
+          )
+          if [ -n "$INPUT_RELEASE_TAG" ]; then
+            args+=(--release-tag "$INPUT_RELEASE_TAG")
+          fi
+          python3 scripts/build.py "${args[@]}"
+
+  linux:
+    name: "Linux Build"
+    needs: [meta]
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_linux != false }}
+    uses: ./.github/workflows/linux.yaml
+    with:
+      version_label: ${{ needs.meta.outputs.version_label }}
+      build_number: ${{ needs.meta.outputs.build_number }}
+      short_sha: ${{ needs.meta.outputs.short_sha }}
+      profile: ${{ inputs.profile || 'release' }}
+      clean_cache: ${{ inputs.clean_cache == true }}
+
+  windows:
+    name: "Windows Build"
+    needs: [meta]
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_windows != false }}
+    uses: ./.github/workflows/windows.yaml
+    with:
+      version_label: ${{ needs.meta.outputs.version_label }}
+      build_number: ${{ needs.meta.outputs.build_number }}
+      short_sha: ${{ needs.meta.outputs.short_sha }}
+      profile: ${{ inputs.profile || 'release' }}
+      clean_cache: ${{ inputs.clean_cache == true }}
+
+  release:
+    name: "Report & Publish Release"
+    needs: [meta, linux, windows]
+    if: >-
+      ${{
+        !cancelled() &&
+        needs.meta.result == 'success' &&
+        needs.meta.outputs.should_release == 'true' &&
+        (needs.linux.result == 'success' || needs.linux.result == 'skipped') &&
+        (needs.windows.result == 'success' || needs.windows.result == 'skipped') &&
+        (needs.linux.result == 'success' || needs.windows.result == 'success')
+      }}
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download platform release assets
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release_assets
+          merge-multiple: true
+
+      - name: Generate & verify SHA-256 checksums
+        run: |
+          ls -lh release_assets/
+          python3 scripts/build.py checksums --release-dir release_assets
+          (cd release_assets && sha256sum -c SHA256SUMS.txt)
+
+      - name: Generate release report & notes
+        run: |
+          python3 scripts/build.py report \
+            --release-dir release_assets \
+            --release-tag "${{ needs.meta.outputs.release_tag }}" \
+            --prerelease "${{ needs.meta.outputs.prerelease }}" \
+            --build-number "${{ needs.meta.outputs.build_number }}" \
+            --output release_body.md \
+            --step-summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          token: ${{ secrets.TOKEN_KEYS || secrets.GITHUB_TOKEN }}
+          tag_name: ${{ needs.meta.outputs.release_tag }}
+          name: ${{ needs.meta.outputs.release_name }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ needs.meta.outputs.prerelease == 'true' }}
+          make_latest: ${{ needs.meta.outputs.prerelease == 'true' && 'false' || 'true' }}
+          body_path: release_body.md
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          files: |
+            release_assets/*

@@ -56,11 +56,11 @@ jobs:
       - name: Configure MSVC Developer Command Prompt
         uses: ilammy/msvc-dev-cmd@v1
 
-      - name: Install Qt 6 (MSVC 2022 64-bit)
+      - name: Install Qt 6.10 (MSVC 2022 64-bit)
         id: install-qt
         uses: jurplel/install-qt-action@v4
         with:
-          version: "6.8.3"
+          version: "6.10.2"
           host: "windows"
           target: "desktop"
           arch: "win64_msvc2022_64"

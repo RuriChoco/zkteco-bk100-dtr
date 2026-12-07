@@ -350,10 +350,23 @@ def cmd_verify_ui(args: argparse.Namespace) -> int:
 
     env = {"QT_QPA_PLATFORM": "offscreen"}
     qt_dir = find_qt_dir()
-    if os.name == "nt" and qt_dir:
-        qt_bin = str(qt_dir / "bin")
-        env["PATH"] = qt_bin + os.pathsep + os.environ.get("PATH", "")
-        log("ENV", f"Prepended Qt6 bin to PATH: {qt_bin}")
+    if qt_dir:
+        if os.name == "nt":
+            qt_bin = str(qt_dir / "bin")
+            env["PATH"] = qt_bin + os.pathsep + os.environ.get("PATH", "")
+            log("ENV", f"Prepended Qt6 bin to PATH: {qt_bin}")
+        else:
+            qt_lib = qt_dir / "lib"
+            if qt_lib.is_dir():
+                existing_ld = os.environ.get("LD_LIBRARY_PATH", "")
+                env["LD_LIBRARY_PATH"] = f"{qt_lib}:{existing_ld}" if existing_ld else str(qt_lib)
+                log("ENV", f"Prepended Qt6 lib to LD_LIBRARY_PATH: {qt_lib}")
+            qt_plugins = qt_dir / "plugins"
+            if qt_plugins.is_dir():
+                env["QT_PLUGIN_PATH"] = str(qt_plugins)
+            qt_qml = qt_dir / "qml"
+            if qt_qml.is_dir():
+                env["QML_IMPORT_PATH"] = str(qt_qml)
 
     run_cmd([str(bin_file), "--verify-ui", str(out_dir), str(fixtures)], env=env)
 

@@ -93,8 +93,35 @@ struct QtLinkConfig {
     libs: Vec<String>,
 }
 
-fn discover_qt6() -> QtLinkConfig {
-    let modules = [
+fn qt_env_root() -> Option<PathBuf> {
+    for key in ["QT6_DIR", "QT_ROOT_DIR", "Qt6_DIR"] {
+        if let Ok(val) = env::var(key) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                let path = PathBuf::from(trimmed);
+                if path.is_dir() {
+                    return Some(path);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn qt_config_from_dirs(inc_dir: PathBuf, lib_dir: PathBuf) -> QtLinkConfig {
+    // Qt 6 headers live under include/QtCore (no "6"), while libraries are named Qt6Core.
+    let header_dirs = [
+        "QtCore",
+        "QtGui",
+        "QtWidgets",
+        "QtQml",
+        "QtQmlIntegration",
+        "QtNetwork",
+        "QtQuick",
+        "QtOpenGL",
+        "QtQuickControls2",
+    ];
+    let libs = [
         "Qt6Core",
         "Qt6Gui",
         "Qt6Widgets",
@@ -102,29 +129,50 @@ fn discover_qt6() -> QtLinkConfig {
         "Qt6Quick",
         "Qt6QuickControls2",
     ];
+    let defines = [
+        "QT_CORE_LIB",
+        "QT_GUI_LIB",
+        "QT_WIDGETS_LIB",
+        "QT_QML_LIB",
+        "QT_QUICK_LIB",
+        "QT_QUICKCONTROLS2_LIB",
+    ];
 
-    #[cfg(target_os = "windows")]
-    if let Some(qt_dir) = env::var("QT6_DIR")
-        .ok()
-        .or_else(|| env::var("QT_ROOT_DIR").ok())
-        .or_else(|| env::var("Qt6_DIR").ok())
-    {
-        let qt_root = PathBuf::from(qt_dir);
-        let inc = qt_root.join("include");
-        let mut include_paths = vec![inc.clone()];
-        for m in &modules {
-            include_paths.push(inc.join(m));
+    let mut include_paths = vec![inc_dir.clone()];
+    for sub in &header_dirs {
+        let dir = inc_dir.join(sub);
+        if dir.is_dir() {
+            include_paths.push(dir);
         }
-        return QtLinkConfig {
-            include_paths,
-            defines: Vec::new(),
-            lib_dirs: vec![qt_root.join("lib")],
-            libs: modules.iter().map(|s| (*s).to_string()).collect(),
-        };
+    }
+
+    QtLinkConfig {
+        include_paths,
+        defines: defines.iter().map(|d| ((*d).to_string(), None)).collect(),
+        lib_dirs: vec![lib_dir],
+        libs: libs.iter().map(|s| (*s).to_string()).collect(),
+    }
+}
+
+fn discover_qt6() -> QtLinkConfig {
+    if let Some(qt_root) = qt_env_root() {
+        let inc = qt_root.join("include");
+        let lib = qt_root.join("lib");
+        if inc.is_dir() && lib.is_dir() {
+            return qt_config_from_dirs(inc, lib);
+        }
     }
 
     #[cfg(not(target_os = "windows"))]
     {
+        let modules = [
+            "Qt6Core",
+            "Qt6Gui",
+            "Qt6Widgets",
+            "Qt6Qml",
+            "Qt6Quick",
+            "Qt6QuickControls2",
+        ];
         let mut include_paths = Vec::new();
         let mut defines = Vec::new();
         let mut lib_dirs = Vec::new();
@@ -173,16 +221,7 @@ fn discover_qt6() -> QtLinkConfig {
     }
 
     if let Some((inc_dir, lib_dir)) = query_qmake6_dirs() {
-        let mut include_paths = vec![inc_dir.clone()];
-        for m in &modules {
-            include_paths.push(inc_dir.join(m));
-        }
-        return QtLinkConfig {
-            include_paths,
-            defines: Vec::new(),
-            lib_dirs: vec![lib_dir],
-            libs: modules.iter().map(|s| (*s).to_string()).collect(),
-        };
+        return qt_config_from_dirs(inc_dir, lib_dir);
     }
 
     panic!("Qt6 QML modules (Qt6Core, Qt6Gui, Qt6Qml, Qt6Quick, Qt6QuickControls2) not found.");
@@ -195,22 +234,18 @@ fn find_qt_tool(tool: &str) -> PathBuf {
         tool.to_string()
     };
 
-    for prop in ["QT_INSTALL_LIBEXECS", "QT_INSTALL_BINS"] {
-        if let Some(dir) = query_qmake6_var(prop) {
-            let candidate = dir.join(&exe_name);
+    if let Some(qt_root) = qt_env_root() {
+        for sub in ["libexec", "bin"] {
+            let candidate = qt_root.join(sub).join(&exe_name);
             if candidate.is_file() {
                 return candidate;
             }
         }
     }
 
-    if let Some(qt_dir) = env::var("QT6_DIR")
-        .ok()
-        .or_else(|| env::var("QT_ROOT_DIR").ok())
-        .or_else(|| env::var("Qt6_DIR").ok())
-    {
-        for sub in ["bin", "libexec"] {
-            let candidate = PathBuf::from(&qt_dir).join(sub).join(&exe_name);
+    for prop in ["QT_INSTALL_LIBEXECS", "QT_INSTALL_BINS"] {
+        if let Some(dir) = query_qmake6_var(prop) {
+            let candidate = dir.join(&exe_name);
             if candidate.is_file() {
                 return candidate;
             }

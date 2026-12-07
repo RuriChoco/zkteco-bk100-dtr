@@ -29,6 +29,7 @@ Dialog {
     property bool hasErrors: false
     property bool hasWarnings: false
     property string validationSummary: ""
+    property bool showAdvanced: false
 
     readonly property var roleCodes: [0, 14]
     readonly property bool isSuperAdmin: (roleCodes[roleCombo.currentIndex] ?? 0) === 14
@@ -62,6 +63,7 @@ Dialog {
         passwordField.text = initialPassword
         cardField.text = initialCard
         groupSpin.value = Math.max(1, initialGroup)
+        showAdvanced = (initialGroup > 1)
         runValidation()
         userIdField.forceActiveFocus()
     }
@@ -193,42 +195,77 @@ Dialog {
                 font.pointSize: TypeScale.body
                 onTextChanged: root.runValidation()
             }
+        }
 
-            // Row 6: Access Group
-            Label {
-                Layout.preferredWidth: 115
-                Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
-                horizontalAlignment: Text.AlignRight
-                text: qsTr("Access Group:")
-                font.pointSize: TypeScale.body
-            }
-            SpinBox {
-                id: groupSpin
-                Layout.alignment: Qt.AlignLeft
-                from: 1
-                to: 99
-                value: 1
-                font.pointSize: TypeScale.body
-                onValueModified: root.runValidation()
-            }
+        // Collapsible Advanced section (door access control group & internal slot)
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 8
 
-            // Row 7: Internal Slot
-            Label {
-                Layout.preferredWidth: 115
-                Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
-                horizontalAlignment: Text.AlignRight
-                text: qsTr("Internal Slot:")
+            CheckBox {
+                id: advancedToggle
+                checked: root.showAdvanced
+                text: qsTr("Advanced (Access Group & Internal Slot)")
                 font.pointSize: TypeScale.caption
-                color: root.palette.placeholderText
+                onToggled: root.showAdvanced = checked
             }
-            Label {
+
+            Frame {
                 Layout.fillWidth: true
-                text: root.editMode
-                      ? qsTr("UID %1 (locked to preserve enrolled biometrics)").arg(root.uidValue)
-                      : qsTr("UID %1 (auto-assigned safe slot)").arg(root.uidValue)
-                font.pointSize: TypeScale.caption
-                color: root.palette.placeholderText
-                wrapMode: Text.WordWrap
+                visible: root.showAdvanced
+                padding: 12
+
+                GridLayout {
+                    anchors.fill: parent
+                    columns: 2
+                    columnSpacing: 14
+                    rowSpacing: 8
+
+                    Label {
+                        Layout.preferredWidth: 103
+                        Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+                        horizontalAlignment: Text.AlignRight
+                        text: qsTr("Access Group:")
+                        font.pointSize: TypeScale.body
+                    }
+                    SpinBox {
+                        id: groupSpin
+                        Layout.alignment: Qt.AlignLeft
+                        from: 1
+                        to: 99
+                        value: 1
+                        font.pointSize: TypeScale.body
+                        onValueModified: root.runValidation()
+                    }
+
+                    Item { implicitHeight: 1; Accessible.ignored: true }
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.topMargin: -4
+                        text: qsTr("Door access control group (leave at 1 for DTR only)")
+                        font.pointSize: TypeScale.caption
+                        color: root.palette.placeholderText
+                        wrapMode: Text.WordWrap
+                    }
+
+                    Label {
+                        Layout.preferredWidth: 103
+                        Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+                        horizontalAlignment: Text.AlignRight
+                        text: qsTr("Internal Slot:")
+                        font.pointSize: TypeScale.caption
+                        color: root.palette.placeholderText
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: root.editMode
+                              ? qsTr("UID %1 (locked to preserve enrolled biometrics)").arg(root.uidValue)
+                              : qsTr("UID %1 (auto-assigned safe slot)").arg(root.uidValue)
+                        font.pointSize: TypeScale.caption
+                        color: root.palette.placeholderText
+                        wrapMode: Text.WordWrap
+                    }
+                }
             }
         }
 

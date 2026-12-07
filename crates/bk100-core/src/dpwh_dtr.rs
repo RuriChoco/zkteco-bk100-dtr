@@ -523,10 +523,37 @@ xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">
                 total_undertime_mins += ut_mins;
 
                 let mut note_parts = Vec::new();
-                if !rec.ot_in.is_empty() || !rec.ot_out.is_empty() {
-                    let oi = fmt_am_cell(&rec.ot_in);
-                    let oo = fmt_am_cell(&rec.ot_out);
-                    note_parts.push(format!("OT {oi}-{oo}"));
+                if matches!(date.weekday(), Weekday::Sat | Weekday::Sun) {
+                    note_parts.push(if date.weekday() == Weekday::Sat {
+                        "SAT".to_string()
+                    } else {
+                        "SUN".to_string()
+                    });
+                }
+                let has_ot_am = !rec.ot_am_in.is_empty() || !rec.ot_am_out.is_empty();
+                let has_ot_pm = !rec.ot_pm_in.is_empty() || !rec.ot_pm_out.is_empty();
+                if has_ot_am && has_ot_pm && rec.ot_am_out.is_empty() && rec.ot_pm_in.is_empty() {
+                    // Single continuous OT span across noon (e.g. 09:00-03:00).
+                    note_parts.push(format!(
+                        "OT {}-{}",
+                        fmt_am_cell(&rec.ot_am_in),
+                        fmt_pm_cell(&rec.ot_pm_out)
+                    ));
+                } else {
+                    if has_ot_am {
+                        note_parts.push(format!(
+                            "OT AM {}-{}",
+                            fmt_am_cell(&rec.ot_am_in),
+                            fmt_am_cell(&rec.ot_am_out)
+                        ));
+                    }
+                    if has_ot_pm {
+                        note_parts.push(format!(
+                            "OT PM {}-{}",
+                            fmt_pm_cell(&rec.ot_pm_in),
+                            fmt_pm_cell(&rec.ot_pm_out)
+                        ));
+                    }
                 }
                 if rec.has_issue {
                     let cleaned = rec.status.replace("[Warning] ", "");

@@ -74,6 +74,9 @@ class AppController : public QObject {
     Q_PROPERTY(bool isDark READ isDark NOTIFY settingsChanged)
     Q_PROPERTY(bool reducedMotion READ reducedMotion WRITE setReducedMotion NOTIFY settingsChanged)
     Q_PROPERTY(QString defaultExportFormat READ defaultExportFormat WRITE setDefaultExportFormat NOTIFY settingsChanged)
+    Q_PROPERTY(bool dtrAutoHalfDay READ dtrAutoHalfDay WRITE setDtrAutoHalfDay NOTIFY settingsChanged)
+    Q_PROPERTY(bool dtrWeekendAsOt READ dtrWeekendAsOt WRITE setDtrWeekendAsOt NOTIFY settingsChanged)
+    Q_PROPERTY(bool dtrAutoExtraPunchOt READ dtrAutoExtraPunchOt WRITE setDtrAutoExtraPunchOt NOTIFY settingsChanged)
 
 public:
     explicit AppController(const QString& initial_folder, QObject* parent = nullptr);
@@ -136,6 +139,12 @@ public:
     void setReducedMotion(bool reduced);
     QString defaultExportFormat() const { return default_export_format_; }
     void setDefaultExportFormat(const QString& fmt);
+    bool dtrAutoHalfDay() const { return dtr_auto_half_day_; }
+    void setDtrAutoHalfDay(bool enabled);
+    bool dtrWeekendAsOt() const { return dtr_weekend_as_ot_; }
+    void setDtrWeekendAsOt(bool enabled);
+    bool dtrAutoExtraPunchOt() const { return dtr_auto_extra_punch_ot_; }
+    void setDtrAutoExtraPunchOt(bool enabled);
 
     Q_INVOKABLE QString urlToLocalFile(const QUrl& url) const;
     Q_INVOKABLE QString pickFolder(const QString& title, const QString& start_dir = QString());
@@ -291,6 +300,9 @@ private:
     bool is_dark_ = false;
     bool reduced_motion_ = false;
     QString default_export_format_ = QStringLiteral("csv");
+    bool dtr_auto_half_day_ = true;
+    bool dtr_weekend_as_ot_ = true;
+    bool dtr_auto_extra_punch_ot_ = true;
     QPalette system_palette_;
     QString system_icon_theme_;
 };

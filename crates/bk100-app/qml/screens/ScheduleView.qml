@@ -12,13 +12,6 @@ Item {
     property string sortKey: "date"
     property bool sortAsc: true
 
-    readonly property int colDateWidth: 84
-    readonly property int colIdWidth: 56
-    readonly property int colTimeWidth: 64
-    readonly property int colHoursWidth: 54
-    readonly property int colStatusWidth: 130
-    readonly property int colSpacing: 6
-
     function applyFilters() {
         appController.refreshDtr(
             fromDateField.text,
@@ -36,7 +29,7 @@ Item {
             sortKey = columnKey
             sortAsc = true
         }
-        const sortKeys = ["date", "employeeId", "employeeName", "amIn", "otIn", "totalHours", "status"]
+        const sortKeys = ["date", "employeeId", "employeeName", "amIn", "otAmIn", "otPmIn", "totalHours", "status"]
         const idx = sortKeys.indexOf(sortKey)
         if (idx >= 0) {
             sortCombo.currentIndex = idx
@@ -182,12 +175,13 @@ Item {
                         qsTr("Employee ID"),
                         qsTr("Employee Name"),
                         qsTr("AM In"),
-                        qsTr("OT In"),
+                        qsTr("OT AM In"),
+                        qsTr("OT PM In"),
                         qsTr("Total Hours"),
                         qsTr("Status")
                     ]
                     onActivated: {
-                        const keys = ["date", "employeeId", "employeeName", "amIn", "otIn", "totalHours", "status"]
+                        const keys = ["date", "employeeId", "employeeName", "amIn", "otAmIn", "otPmIn", "totalHours", "status"]
                         root.sortKey = keys[currentIndex] || "date"
                         appController.setDtrSort(root.sortKey, root.sortAsc)
                     }
@@ -218,157 +212,115 @@ Item {
             }
         }
 
-        // Schedule Time Data Table
-        Frame {
+        // Native Qt 6 TableView + HorizontalHeaderView
+        Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            color: root.palette.base
+            border.color: root.palette.mid
+            border.width: 1
 
             ColumnLayout {
                 anchors.fill: parent
-                spacing: 4
+                anchors.margins: 1
+                spacing: 0
 
-                // Clickable sortable columns (left-aligned to match data rows)
-                RowLayout {
+                Rectangle {
                     Layout.fillWidth: true
-                    Layout.leftMargin: 6
-                    Layout.rightMargin: 16
-                    spacing: root.colSpacing
+                    implicitHeight: Math.max(28, dtrHeader.implicitHeight)
+                    color: root.palette.mid
 
-                    ItemDelegate {
-                        leftPadding: 0; rightPadding: 0; Layout.preferredWidth: root.colDateWidth
-                        text: root.sortKey === "date" ? qsTr("Date %1").arg(root.sortAsc ? "^" : "v") : qsTr("Date")
-                        font.pointSize: TypeScale.caption; font.weight: Font.Medium
-                        onClicked: root.toggleSort("date")
-                    }
-                    ItemDelegate {
-                        leftPadding: 0; rightPadding: 0; Layout.preferredWidth: root.colIdWidth
-                        text: root.sortKey === "employeeId" ? qsTr("ID %1").arg(root.sortAsc ? "^" : "v") : qsTr("ID")
-                        font.pointSize: TypeScale.caption; font.weight: Font.Medium
-                        onClicked: root.toggleSort("employeeId")
-                    }
-                    ItemDelegate {
-                        leftPadding: 0; rightPadding: 0; Layout.fillWidth: true; Layout.minimumWidth: 100
-                        text: root.sortKey === "employeeName" ? qsTr("Name %1").arg(root.sortAsc ? "^" : "v") : qsTr("Name")
-                        font.pointSize: TypeScale.caption; font.weight: Font.Medium
-                        onClicked: root.toggleSort("employeeName")
-                    }
-                    ItemDelegate {
-                        leftPadding: 0; rightPadding: 0; Layout.preferredWidth: root.colTimeWidth
-                        text: root.sortKey === "amIn" ? qsTr("AM In %1").arg(root.sortAsc ? "^" : "v") : qsTr("AM In")
-                        font.pointSize: TypeScale.caption; font.weight: Font.Medium
-                        onClicked: root.toggleSort("amIn")
-                    }
-                    ItemDelegate {
-                        leftPadding: 0; rightPadding: 0; Layout.preferredWidth: root.colTimeWidth
-                        text: root.sortKey === "amOut" ? qsTr("AM Out %1").arg(root.sortAsc ? "^" : "v") : qsTr("AM Out")
-                        font.pointSize: TypeScale.caption; font.weight: Font.Medium
-                        onClicked: root.toggleSort("amOut")
-                    }
-                    ItemDelegate {
-                        leftPadding: 0; rightPadding: 0; Layout.preferredWidth: root.colTimeWidth
-                        text: root.sortKey === "pmIn" ? qsTr("PM In %1").arg(root.sortAsc ? "^" : "v") : qsTr("PM In")
-                        font.pointSize: TypeScale.caption; font.weight: Font.Medium
-                        onClicked: root.toggleSort("pmIn")
-                    }
-                    ItemDelegate {
-                        leftPadding: 0; rightPadding: 0; Layout.preferredWidth: root.colTimeWidth
-                        text: root.sortKey === "pmOut" ? qsTr("PM Out %1").arg(root.sortAsc ? "^" : "v") : qsTr("PM Out")
-                        font.pointSize: TypeScale.caption; font.weight: Font.Medium
-                        onClicked: root.toggleSort("pmOut")
-                    }
-                    ItemDelegate {
-                        leftPadding: 0; rightPadding: 0; Layout.preferredWidth: root.colTimeWidth
-                        text: root.sortKey === "otIn" ? qsTr("OT In %1").arg(root.sortAsc ? "^" : "v") : qsTr("OT In")
-                        font.pointSize: TypeScale.caption; font.weight: Font.Medium
-                        onClicked: root.toggleSort("otIn")
-                    }
-                    ItemDelegate {
-                        leftPadding: 0; rightPadding: 0; Layout.preferredWidth: root.colTimeWidth
-                        text: root.sortKey === "otOut" ? qsTr("OT Out %1").arg(root.sortAsc ? "^" : "v") : qsTr("OT Out")
-                        font.pointSize: TypeScale.caption; font.weight: Font.Medium
-                        onClicked: root.toggleSort("otOut")
-                    }
-                    ItemDelegate {
-                        leftPadding: 0; rightPadding: 0; Layout.preferredWidth: root.colHoursWidth
-                        text: root.sortKey === "totalHours" ? qsTr("Hours %1").arg(root.sortAsc ? "^" : "v") : qsTr("Hours")
-                        font.pointSize: TypeScale.caption; font.weight: Font.Medium
-                        onClicked: root.toggleSort("totalHours")
-                    }
-                    ItemDelegate {
-                        leftPadding: 0; rightPadding: 0; Layout.preferredWidth: root.colStatusWidth
-                        text: root.sortKey === "status" ? qsTr("Status %1").arg(root.sortAsc ? "^" : "v") : qsTr("Status")
-                        font.pointSize: TypeScale.caption; font.weight: Font.Medium
-                        onClicked: root.toggleSort("status")
+                    HorizontalHeaderView {
+                        id: dtrHeader
+                        anchors.fill: parent
+                        syncView: dtrTable
+                        clip: true
+                        resizableColumns: true
+                        columnSpacing: 1
+                        delegate: HorizontalHeaderViewDelegate {
+                            id: dtrHeaderCell
+                            required property int index
+
+                            TapHandler {
+                                onTapped: root.toggleSort(appController.dtrModel.columnKeyFor(dtrHeaderCell.index))
+                            }
+                        }
                     }
                 }
 
-                MenuSeparator { Layout.fillWidth: true; Accessible.ignored: true }
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: 1
+                    color: root.palette.mid
+                    Accessible.ignored: true
+                }
 
                 Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
 
-                    Label {
-                        anchors.centerIn: parent
-                        visible: dtrList.count === 0
-                        text: qsTr("No schedule rows match your current filter.")
-                        font.pointSize: TypeScale.body
-                        color: root.palette.placeholderText
+                    Rectangle {
+                        visible: dtrTable.rows > 0
+                        x: -dtrTable.contentX
+                        y: -dtrTable.contentY
+                        width: Math.min(parent.width, dtrTable.contentWidth)
+                        height: Math.min(parent.height, dtrTable.contentHeight)
+                        color: root.palette.midlight
                     }
 
-                    ListView {
-                        id: dtrList
+                    TableView {
+                        id: dtrTable
                         anchors.fill: parent
-                        visible: count > 0
                         clip: true
-                        reuseItems: true
-                        keyNavigationEnabled: true
+                        alternatingRows: true
+                        columnSpacing: 1
+                        rowSpacing: 1
+                        resizableColumns: true
+                        boundsBehavior: Flickable.StopAtBounds
                         activeFocusOnTab: true
                         model: appController.dtrModel
                         Accessible.role: Accessible.Table
                         Accessible.name: qsTr("Schedule Time Data Table")
 
-                        ScrollBar.vertical: ScrollBar {}
+                        columnWidthProvider: function(col) {
+                            const explicitW = dtrTable.explicitColumnWidth(col)
+                            if (explicitW >= 0) {
+                                return Math.max(48, explicitW)
+                            }
+                            const avail = Math.max(1020, dtrTable.width - 12)
+                            const fixedTotal = 88 + 54 + 68 * 8 + 56 + 146
+                            if (col === 0) return 88
+                            if (col === 1) return 54
+                            if (col === 2) return Math.max(120, avail - fixedTotal)
+                            if (col >= 3 && col <= 10) return 68
+                            if (col === 11) return 56
+                            return 146
+                        }
 
-                        delegate: ItemDelegate {
-                            required property string date
-                            required property string employeeId
-                            required property string employeeName
-                            required property string amIn
-                            required property string amOut
-                            required property string pmIn
-                            required property string pmOut
-                            required property string otIn
-                            required property string otOut
-                            required property string totalHours
-                            required property string status
+                        onWidthChanged: forceLayout()
+
+                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                        ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                        delegate: TableViewDelegate {
                             required property bool hasIssue
 
-                            width: ListView.view.width
+                            implicitHeight: 28
                             leftPadding: 6
-                            rightPadding: 16
-                            contentItem: RowLayout {
-                                spacing: root.colSpacing
-
-                                Label { Layout.preferredWidth: root.colDateWidth; text: date; font.pointSize: TypeScale.caption }
-                                Label { Layout.preferredWidth: root.colIdWidth; text: employeeId; font.pointSize: TypeScale.caption; elide: Text.ElideRight }
-                                Label { Layout.fillWidth: true; Layout.minimumWidth: 100; text: employeeName; font.pointSize: TypeScale.caption; elide: Text.ElideRight }
-                                Label { Layout.preferredWidth: root.colTimeWidth; text: amIn.length > 0 ? amIn : qsTr("-"); font.pointSize: TypeScale.caption }
-                                Label { Layout.preferredWidth: root.colTimeWidth; text: amOut.length > 0 ? amOut : qsTr("-"); font.pointSize: TypeScale.caption }
-                                Label { Layout.preferredWidth: root.colTimeWidth; text: pmIn.length > 0 ? pmIn : qsTr("-"); font.pointSize: TypeScale.caption }
-                                Label { Layout.preferredWidth: root.colTimeWidth; text: pmOut.length > 0 ? pmOut : qsTr("-"); font.pointSize: TypeScale.caption }
-                                Label { Layout.preferredWidth: root.colTimeWidth; text: otIn.length > 0 ? otIn : qsTr("-"); font.pointSize: TypeScale.caption }
-                                Label { Layout.preferredWidth: root.colTimeWidth; text: otOut.length > 0 ? otOut : qsTr("-"); font.pointSize: TypeScale.caption }
-                                Label { Layout.preferredWidth: root.colHoursWidth; text: totalHours.length > 0 ? totalHours : qsTr("-"); font.pointSize: TypeScale.caption }
-                                Label {
-                                    Layout.preferredWidth: root.colStatusWidth
-                                    text: status
-                                    font.pointSize: TypeScale.caption
-                                    color: hasIssue ? Theme.warningFg : root.palette.windowText
-                                    elide: Text.ElideRight
-                                }
-                            }
+                            rightPadding: 6
+                            font.pointSize: TypeScale.caption
+                            palette.buttonText: (column === 12 && hasIssue)
+                                                ? Theme.warningFg
+                                                : root.palette.text
                         }
+                    }
+
+                    Label {
+                        anchors.centerIn: parent
+                        visible: appController.dtrModel.count === 0
+                        text: qsTr("No schedule rows match your current filter.")
+                        font.pointSize: TypeScale.body
+                        color: root.palette.placeholderText
                     }
                 }
             }

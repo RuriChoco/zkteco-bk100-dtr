@@ -5,12 +5,33 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use bk100_env::encoding::{decode_text_lossy, normalize_line_endings};
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
 
 use crate::user_dat::UserRecord;
 use crate::CoreError;
 
 const RAPID_DUPLICATE_SECS: i64 = 120;
+
+/// Configurable attendance and overtime classification flags for BK100 Pro logs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DtrRules {
+    /// Place 2-punch half-day logs into AM In/Out or PM In/Out based on punch timestamps.
+    pub auto_half_day: bool,
+    /// Route Saturday/Sunday regular-key scans into OT AM/PM automatically.
+    pub weekend_as_ot: bool,
+    /// Route 5th+ punches on even-punch workdays into OT AM/PM when OT keys were not pressed.
+    pub auto_extra_punch_ot: bool,
+}
+
+impl Default for DtrRules {
+    fn default() -> Self {
+        Self {
+            auto_half_day: true,
+            weekend_as_ot: true,
+            auto_extra_punch_ot: true,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PunchRecord {
@@ -50,8 +71,10 @@ pub struct DailyDtrRow {
     pub am_out: String,
     pub pm_in: String,
     pub pm_out: String,
-    pub ot_in: String,
-    pub ot_out: String,
+    pub ot_am_in: String,
+    pub ot_am_out: String,
+    pub ot_pm_in: String,
+    pub ot_pm_out: String,
     pub total_hours: String,
     pub punch_count: usize,
     pub status: String,
@@ -270,13 +293,32 @@ fn parse_datetime(raw: &str) -> Result<NaiveDateTime, ()> {
     Err(())
 }
 
-/// Filter punches, check DTR pairing and tap anomalies, and build daily summary rows.
+/// Filter punches, check DTR pairing and tap anomalies, and build daily summary rows using default rules.
 pub fn analyze_dtr(
     dataset: &AttlogDataset,
     from: Option<NaiveDate>,
     to: Option<NaiveDate>,
     employee_query: &str,
     issues_only: bool,
+) -> DtrReport {
+    analyze_dtr_with_rules(
+        dataset,
+        from,
+        to,
+        employee_query,
+        issues_only,
+        DtrRules::default(),
+    )
+}
+
+/// Filter punches, check DTR pairing and tap anomalies, and build daily summary rows with custom rules.
+pub fn analyze_dtr_with_rules(
+    dataset: &AttlogDataset,
+    from: Option<NaiveDate>,
+    to: Option<NaiveDate>,
+    employee_query: &str,
+    issues_only: bool,
+    rules: DtrRules,
 ) -> DtrReport {
     let query = employee_query.trim().to_ascii_lowercase();
 
@@ -391,7 +433,7 @@ pub fn analyze_dtr(
             clean_punches.push(p);
         }
 
-        let slots = assign_daily_slots(&clean_punches);
+        let slots = assign_daily_slots(date, &clean_punches, rules);
 
         if slots.has_missing_pair {
             status_tags.push("Missing IN/OUT");
@@ -410,7 +452,7 @@ pub fn analyze_dtr(
 
         let has_issue = !status_tags.is_empty();
         let status = if status_tags.is_empty() {
-            "Complete".to_string()
+            slots.normal_status
         } else {
             format!("[Warning] {}", status_tags.join(", "))
         };
@@ -424,8 +466,10 @@ pub fn analyze_dtr(
                 am_out: slots.am_out,
                 pm_in: slots.pm_in,
                 pm_out: slots.pm_out,
-                ot_in: slots.ot_in,
-                ot_out: slots.ot_out,
+                ot_am_in: slots.ot_am_in,
+                ot_am_out: slots.ot_am_out,
+                ot_pm_in: slots.ot_pm_in,
+                ot_pm_out: slots.ot_pm_out,
                 total_hours: slots.total_hours,
                 punch_count: day_punches.len(),
                 status,
@@ -450,133 +494,184 @@ struct DailySlots {
     am_out: String,
     pm_in: String,
     pm_out: String,
-    ot_in: String,
-    ot_out: String,
+    ot_am_in: String,
+    ot_am_out: String,
+    ot_pm_in: String,
+    ot_pm_out: String,
     total_hours: String,
     has_missing_pair: bool,
+    normal_status: String,
 }
 
-fn assign_daily_slots(punches: &[&PunchRecord]) -> DailySlots {
+struct FourSlotPair {
+    am_in: String,
+    am_out: String,
+    pm_in: String,
+    pm_out: String,
+    total_secs: i64,
+    has_missing_pair: bool,
+    half_day_tag: Option<&'static str>,
+}
+
+/// Pair chronological punches into AM In/Out and PM In/Out (shared by regular and OT punches).
+fn pair_four_slots(punches: &[&PunchRecord], auto_half_day: bool) -> FourSlotPair {
+    let mut am_in = String::new();
+    let mut am_out = String::new();
+    let mut pm_in = String::new();
+    let mut pm_out = String::new();
+    let mut total_secs: i64 = 0;
+    let mut has_missing_pair = false;
+    let mut half_day_tag = None;
+
+    let noon = NaiveTime::from_hms_opt(12, 0, 0).expect("valid noon");
+    let one_pm = NaiveTime::from_hms_opt(13, 0, 0).expect("valid 13:00");
+
+    let n = punches.len();
+    if n == 0 {
+        return FourSlotPair {
+            am_in,
+            am_out,
+            pm_in,
+            pm_out,
+            total_secs,
+            has_missing_pair,
+            half_day_tag,
+        };
+    }
+
+    if n % 2 == 1 {
+        has_missing_pair = true;
+        if n == 1 {
+            if auto_half_day && punches[0].timestamp.time() >= noon {
+                pm_in = fmt_time(punches[0]);
+            } else {
+                am_in = fmt_time(punches[0]);
+            }
+        } else {
+            am_in = fmt_time(punches[0]);
+            am_out = fmt_time(punches[1]);
+            if n >= 3 {
+                pm_in = fmt_time(punches[2]);
+            }
+            if n >= 5 {
+                pm_out = fmt_time(punches[n - 1]);
+            }
+        }
+    } else if n == 2 {
+        let first = punches[0];
+        let second = punches[1];
+        total_secs = (second.timestamp - first.timestamp).num_seconds().max(0);
+        if auto_half_day && second.timestamp.time() < one_pm {
+            am_in = fmt_time(first);
+            am_out = fmt_time(second);
+            half_day_tag = Some("AM");
+        } else if auto_half_day && first.timestamp.time() >= noon {
+            pm_in = fmt_time(first);
+            pm_out = fmt_time(second);
+            half_day_tag = Some("PM");
+        } else {
+            am_in = fmt_time(first);
+            pm_out = fmt_time(second);
+        }
+    } else {
+        // 4+ even punches: first two are AM In/Out, third and last are PM In/Out.
+        let am_span = (punches[1].timestamp - punches[0].timestamp)
+            .num_seconds()
+            .max(0);
+        let pm_span = (punches[n - 1].timestamp - punches[2].timestamp)
+            .num_seconds()
+            .max(0);
+        total_secs = am_span + pm_span;
+        am_in = fmt_time(punches[0]);
+        am_out = fmt_time(punches[1]);
+        pm_in = fmt_time(punches[2]);
+        pm_out = fmt_time(punches[n - 1]);
+    }
+
+    FourSlotPair {
+        am_in,
+        am_out,
+        pm_in,
+        pm_out,
+        total_secs,
+        has_missing_pair,
+        half_day_tag,
+    }
+}
+
+fn assign_daily_slots(date: NaiveDate, punches: &[&PunchRecord], rules: DtrRules) -> DailySlots {
     if punches.is_empty() {
         return DailySlots {
             am_in: String::new(),
             am_out: String::new(),
             pm_in: String::new(),
             pm_out: String::new(),
-            ot_in: String::new(),
-            ot_out: String::new(),
+            ot_am_in: String::new(),
+            ot_am_out: String::new(),
+            ot_pm_in: String::new(),
+            ot_pm_out: String::new(),
             total_hours: String::new(),
             has_missing_pair: false,
+            normal_status: "Complete".to_string(),
         };
     }
 
+    let is_weekend = matches!(date.weekday(), Weekday::Sat | Weekday::Sun);
     let mut regular_punches: Vec<&PunchRecord> = Vec::new();
     let mut ot_punches: Vec<&PunchRecord> = Vec::new();
     for &p in punches {
-        if p.punch_state == 4 || p.punch_state == 5 {
+        if p.punch_state == 4 || p.punch_state == 5 || (rules.weekend_as_ot && is_weekend) {
             ot_punches.push(p);
         } else {
             regular_punches.push(p);
         }
     }
 
-    let noon = NaiveTime::from_hms_opt(12, 0, 0).expect("valid noon");
-    let one_pm = NaiveTime::from_hms_opt(13, 0, 0).expect("valid 13:00");
-
-    let mut am_in = String::new();
-    let mut am_out = String::new();
-    let mut pm_in = String::new();
-    let mut pm_out = String::new();
-    let mut ot_in = String::new();
-    let mut ot_out = String::new();
-
-    let mut reg_secs: i64 = 0;
-    let mut reg_odd = false;
-    let mut ot_secs: i64 = 0;
-    let mut ot_odd = false;
-
-    let rn = regular_punches.len();
-    if rn % 2 == 1 {
-        reg_odd = true;
-        if rn >= 1 {
-            am_in = fmt_time(regular_punches[0]);
-        }
-        if rn >= 2 {
-            am_out = fmt_time(regular_punches[1]);
-        }
-        if rn >= 3 {
-            pm_in = fmt_time(regular_punches[2]);
-        }
-        if rn >= 5 {
-            pm_out = fmt_time(regular_punches[rn - 1]);
-        }
-    } else if rn == 2 {
-        let first = regular_punches[0];
-        let second = regular_punches[1];
-        reg_secs = (second.timestamp - first.timestamp).num_seconds().max(0);
-        if second.timestamp.time() < one_pm {
-            am_in = fmt_time(first);
-            am_out = fmt_time(second);
-        } else if first.timestamp.time() >= noon {
-            pm_in = fmt_time(first);
-            pm_out = fmt_time(second);
-        } else {
-            am_in = fmt_time(first);
-            pm_out = fmt_time(second);
-        }
-    } else if rn >= 4 {
-        let am_span = (regular_punches[1].timestamp - regular_punches[0].timestamp)
-            .num_seconds()
-            .max(0);
-        let pm_end = if rn == 4 { 3 } else if ot_punches.is_empty() { 3 } else { rn - 1 };
-        let pm_span = (regular_punches[pm_end].timestamp - regular_punches[2].timestamp)
-            .num_seconds()
-            .max(0);
-        reg_secs = am_span + pm_span;
-        am_in = fmt_time(regular_punches[0]);
-        am_out = fmt_time(regular_punches[1]);
-        pm_in = fmt_time(regular_punches[2]);
-        pm_out = fmt_time(regular_punches[pm_end]);
-
-        if rn >= 6 && ot_punches.is_empty() {
-            ot_in = fmt_time(regular_punches[4]);
-            ot_out = fmt_time(regular_punches[rn - 1]);
-            ot_secs = (regular_punches[rn - 1].timestamp - regular_punches[4].timestamp)
-                .num_seconds()
-                .max(0);
-        }
+    // When enabled, treat extra even punches beyond the 4 regular AM/PM slots as overtime.
+    if rules.auto_extra_punch_ot
+        && ot_punches.is_empty()
+        && regular_punches.len() >= 6
+        && regular_punches.len() % 2 == 0
+    {
+        ot_punches = regular_punches.split_off(4);
     }
 
-    if !ot_punches.is_empty() {
-        let on = ot_punches.len();
-        if on % 2 == 1 {
-            ot_odd = true;
-            ot_in = fmt_time(ot_punches[0]);
-        } else {
-            ot_in = fmt_time(ot_punches[0]);
-            ot_out = fmt_time(ot_punches[on - 1]);
-            ot_secs = (ot_punches[on - 1].timestamp - ot_punches[0].timestamp)
-                .num_seconds()
-                .max(0);
-        }
-    }
+    let reg = pair_four_slots(&regular_punches, rules.auto_half_day);
+    let ot = pair_four_slots(&ot_punches, rules.auto_half_day);
 
-    let has_missing_pair = reg_odd || ot_odd;
+    let has_missing_pair = reg.has_missing_pair || ot.has_missing_pair;
     let total_hours = if has_missing_pair {
         String::new()
     } else {
-        format!("{:.2}", (reg_secs + ot_secs) as f64 / 3600.0)
+        format!("{:.2}", (reg.total_secs + ot.total_secs) as f64 / 3600.0)
+    };
+
+    let normal_status = if regular_punches.is_empty() && !ot_punches.is_empty() && is_weekend {
+        match ot.half_day_tag {
+            Some(tag) => format!("Weekend OT ({tag})"),
+            None => "Weekend OT".to_string(),
+        }
+    } else if ot_punches.is_empty() {
+        match reg.half_day_tag {
+            Some(tag) => format!("Half-day ({tag})"),
+            None => "Complete".to_string(),
+        }
+    } else {
+        "Complete".to_string()
     };
 
     DailySlots {
-        am_in,
-        am_out,
-        pm_in,
-        pm_out,
-        ot_in,
-        ot_out,
+        am_in: reg.am_in,
+        am_out: reg.am_out,
+        pm_in: reg.pm_in,
+        pm_out: reg.pm_out,
+        ot_am_in: ot.am_in,
+        ot_am_out: ot.am_out,
+        ot_pm_in: ot.pm_in,
+        ot_pm_out: ot.pm_out,
         total_hours,
         has_missing_pair,
+        normal_status,
     }
 }
 
@@ -598,8 +693,10 @@ pub fn export_dtr_daily_csv(rows: &[DailyDtrRow], target: &Path) -> Result<usize
             "am_out",
             "pm_in",
             "pm_out",
-            "ot_in",
-            "ot_out",
+            "ot_am_in",
+            "ot_am_out",
+            "ot_pm_in",
+            "ot_pm_out",
             "total_hours",
             "punch_count",
             "status",
@@ -616,8 +713,10 @@ pub fn export_dtr_daily_csv(rows: &[DailyDtrRow], target: &Path) -> Result<usize
                 row.am_out.as_str(),
                 row.pm_in.as_str(),
                 row.pm_out.as_str(),
-                row.ot_in.as_str(),
-                row.ot_out.as_str(),
+                row.ot_am_in.as_str(),
+                row.ot_am_out.as_str(),
+                row.ot_pm_in.as_str(),
+                row.ot_pm_out.as_str(),
                 row.total_hours.as_str(),
                 &row.punch_count.to_string(),
                 row.status.as_str(),

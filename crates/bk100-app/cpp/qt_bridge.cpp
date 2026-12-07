@@ -203,8 +203,10 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
     controller.setEmployeeSearch(QString());
     controller.setEmployeeSort(QStringLiteral("name"), false);
     controller.setEmployeeSort(QStringLiteral("userId"), true);
+    emp_model->selectSingle(0);
     pump();
     window->grabWindow().save(out_path + QStringLiteral("/03_employees.png"));
+    emp_model->clearSelection();
     std::cout << "PASS: Employee Staff Data -> search, sort, and " << initial_emp_count
               << " rows verified\n";
 
@@ -412,13 +414,16 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
     std::cout << "PASS: Settings screen -> device health, dark mode, and diagnostic export verified (style="
               << QQuickStyle::name().toStdString() << ")\n";
 
-    // Verify Create New user.dat workflow from template
+    // Verify Create New user.dat workflow from template + empty TableView rendering
     const fs::path new_db_dir = temp_dir / "new_usb";
     fs::create_directories(new_db_dir);
     if (!controller.createNewUserDat(QString()).value(QStringLiteral("ok")).toBool() ||
         !controller.isNewDatabase() || emp_model->rowCount() != 0) {
         return fail("createNewUserDat failed");
     }
+    window->setProperty("currentScreen", QStringLiteral("employees"));
+    pump();
+    window->grabWindow().save(out_path + QStringLiteral("/11_employees_new_empty.png"));
     if (!controller
              .addEmployee(1, QStringLiteral("100"), QStringLiteral("New Staff"), 0, QString(),
                           QString(), 1)

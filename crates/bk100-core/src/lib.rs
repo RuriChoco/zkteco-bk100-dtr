@@ -316,7 +316,7 @@ mod tests {
         );
         assert!(fs::read_to_string(&daily_csv)
             .unwrap()
-            .contains("date,employee_id,employee_name,am_in,am_out,pm_in,pm_out,ot_in,ot_out,total_hours"));
+            .contains("date,employee_id,employee_name,am_in,am_out,pm_in,pm_out,ot_am_in,ot_am_out,ot_pm_in,ot_pm_out,total_hours"));
         assert!(fs::read_to_string(&raw_csv)
             .unwrap()
             .contains("Face"));
@@ -398,8 +398,9 @@ mod tests {
         let backup = load_usb_folder(&fixtures_dir()).expect("load fixtures");
         let temp = make_temp_dir("ot_xlsx");
         let ot_path = temp.join("ot_attlog.dat");
-        // ID 1 uses explicit OT-In (state 4) and OT-Out (state 5).
-        // ID 9999 has 6 regular punches (AM, PM, plus evening OT without OT key).
+        // ID 1 uses explicit evening OT-In (state 4) and OT-Out (state 5) -> OT PM In/Out.
+        // ID 9999 has 6 regular punches (AM, PM, plus evening OT without OT key) -> OT PM In/Out.
+        // ID 8888 works a full Saturday OT day using 4 OT punches -> OT AM In/Out + OT PM In/Out (8.00 hrs, excluding lunch).
         let payload = "\
 1\t2026-12-03 08:00:00\t1\t0\t15\t0\n\
 1\t2026-12-03 12:00:00\t1\t1\t15\t0\n\
@@ -412,24 +413,41 @@ mod tests {
 9999\t2026-12-03 13:00:00\t1\t0\t1\t0\n\
 9999\t2026-12-03 17:00:00\t1\t1\t1\t0\n\
 9999\t2026-12-03 18:00:00\t1\t0\t1\t0\n\
-9999\t2026-12-03 20:00:00\t1\t1\t1\t0\n";
+9999\t2026-12-03 20:00:00\t1\t1\t1\t0\n\
+8888\t2026-12-05 08:00:00\t1\t4\t1\t0\n\
+8888\t2026-12-05 12:00:00\t1\t5\t1\t0\n\
+8888\t2026-12-05 13:00:00\t1\t4\t1\t0\n\
+8888\t2026-12-05 17:00:00\t1\t5\t1\t0\n";
         fs::write(&ot_path, payload).unwrap();
 
         let ds = parse_attlog_file(&ot_path, &backup.users).expect("parse ot attlog");
         let report = analyze_dtr(&ds, None, None, "", false);
-        assert_eq!(report.daily_rows.len(), 2);
+        assert_eq!(report.daily_rows.len(), 3);
 
         let r1 = &report.daily_rows[0];
-        assert_eq!(r1.ot_in, "17:30:00");
-        assert_eq!(r1.ot_out, "19:30:00");
+        assert!(r1.ot_am_in.is_empty());
+        assert!(r1.ot_am_out.is_empty());
+        assert_eq!(r1.ot_pm_in, "17:30:00");
+        assert_eq!(r1.ot_pm_out, "19:30:00");
         assert_eq!(r1.total_hours, "10.00");
         assert!(!r1.has_issue);
 
         let r2 = &report.daily_rows[1];
-        assert_eq!(r2.ot_in, "18:00:00");
-        assert_eq!(r2.ot_out, "20:00:00");
+        assert!(r2.ot_am_in.is_empty());
+        assert!(r2.ot_am_out.is_empty());
+        assert_eq!(r2.ot_pm_in, "18:00:00");
+        assert_eq!(r2.ot_pm_out, "20:00:00");
         assert_eq!(r2.total_hours, "10.00");
         assert!(!r2.has_issue);
+
+        let r3 = &report.daily_rows[2];
+        assert_eq!(r3.employee_id, "8888");
+        assert_eq!(r3.ot_am_in, "08:00:00");
+        assert_eq!(r3.ot_am_out, "12:00:00");
+        assert_eq!(r3.ot_pm_in, "13:00:00");
+        assert_eq!(r3.ot_pm_out, "17:00:00");
+        assert_eq!(r3.total_hours, "8.00");
+        assert!(!r3.has_issue);
 
         let tmpl = temp.join("template.csv");
         export_roster_csv_template(&tmpl).expect("template csv");
@@ -441,15 +459,25 @@ mod tests {
         let roster_xlsx = temp.join("roster.xlsx");
         let daily_xlsx = temp.join("daily.xlsx");
         let raw_xlsx = temp.join("raw.xlsx");
+        let dpwh_ot_xlsx = temp.join("dpwh_ot.xlsx");
         assert_eq!(export_roster_xlsx(&backup, &roster_xlsx).expect("roster xlsx"), 3);
         assert_eq!(
             export_dtr_daily_xlsx(&report.daily_rows, &daily_xlsx).expect("daily xlsx"),
-            2
+            3
         );
         assert_eq!(
             export_dtr_raw_xlsx(&report.filtered_punches, &raw_xlsx).expect("raw xlsx"),
-            12
+            16
         );
+        assert_eq!(
+            crate::dpwh_dtr::export_dpwh_dtr_xlsx(&report.daily_rows, &dpwh_ot_xlsx)
+                .expect("dpwh ot xlsx"),
+            3
+        );
+        let dpwh_text = String::from_utf8_lossy(&fs::read(&dpwh_ot_xlsx).unwrap()).into_owned();
+        assert!(dpwh_text.contains("OT AM 08:00-12:00"));
+        assert!(dpwh_text.contains("OT PM 01:00-05:00"));
+        assert!(dpwh_text.contains("OT PM 05:30-07:30"));
 
         for p in [&roster_xlsx, &daily_xlsx, &raw_xlsx] {
             let bytes = fs::read(p).expect("read xlsx");
@@ -606,6 +634,66 @@ mod tests {
         let preview = session.preview_csv(&csv_path).expect("preview csv");
         assert_eq!(preview.error_count, 1);
         assert!(session.commit_last_csv().is_err());
+
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn configurable_dtr_rules_handle_half_day_and_weekend_ot_flags() {
+        use crate::attlog::{analyze_dtr_with_rules, parse_attlog_file, DtrRules};
+
+        let backup = load_usb_folder(&fixtures_dir()).expect("load fixtures");
+        let temp = make_temp_dir("dtr_rules");
+        let path = temp.join("rules_attlog.dat");
+        // 2026-12-01 (Tue): ID 1 half-day AM (08:00-12:00), ID 9999 half-day PM (13:00-17:00)
+        // 2026-12-05 (Sat): ID 1 regular-key weekend punches (state 0/1, 08:00-12:00 + 13:00-17:00)
+        let payload = "\
+1\t2026-12-01 08:00:00\t1\t0\t1\t0\n\
+1\t2026-12-01 12:00:00\t1\t1\t1\t0\n\
+9999\t2026-12-01 13:00:00\t1\t0\t1\t0\n\
+9999\t2026-12-01 17:00:00\t1\t1\t1\t0\n\
+1\t2026-12-05 08:00:00\t1\t0\t1\t0\n\
+1\t2026-12-05 12:00:00\t1\t1\t1\t0\n\
+1\t2026-12-05 13:00:00\t1\t0\t1\t0\n\
+1\t2026-12-05 17:00:00\t1\t1\t1\t0\n";
+        fs::write(&path, payload).unwrap();
+        let ds = parse_attlog_file(&path, &backup.users).expect("parse");
+
+        // With all auto rules ON (default):
+        let rep_on = analyze_dtr_with_rules(&ds, None, None, "", false, DtrRules::default());
+        let am_row = &rep_on.daily_rows[0];
+        assert_eq!(am_row.am_in, "08:00:00");
+        assert_eq!(am_row.am_out, "12:00:00");
+        assert!(am_row.pm_in.is_empty() && am_row.pm_out.is_empty());
+        assert_eq!(am_row.status, "Half-day (AM)");
+
+        let pm_row = &rep_on.daily_rows[1];
+        assert!(pm_row.am_in.is_empty() && pm_row.am_out.is_empty());
+        assert_eq!(pm_row.pm_in, "13:00:00");
+        assert_eq!(pm_row.pm_out, "17:00:00");
+        assert_eq!(pm_row.status, "Half-day (PM)");
+
+        let sat_row = &rep_on.daily_rows[2];
+        assert!(sat_row.am_in.is_empty() && sat_row.pm_out.is_empty());
+        assert_eq!(sat_row.ot_am_in, "08:00:00");
+        assert_eq!(sat_row.ot_am_out, "12:00:00");
+        assert_eq!(sat_row.ot_pm_in, "13:00:00");
+        assert_eq!(sat_row.ot_pm_out, "17:00:00");
+        assert_eq!(sat_row.status, "Weekend OT");
+
+        // With auto_half_day = false and weekend_as_ot = false:
+        let off = DtrRules {
+            auto_half_day: false,
+            weekend_as_ot: false,
+            auto_extra_punch_ot: false,
+        };
+        let rep_off = analyze_dtr_with_rules(&ds, None, None, "", false, off);
+        assert_eq!(rep_off.daily_rows[0].am_in, "08:00:00");
+        assert_eq!(rep_off.daily_rows[0].pm_out, "12:00:00");
+        assert_eq!(rep_off.daily_rows[1].am_in, "13:00:00");
+        assert_eq!(rep_off.daily_rows[1].pm_out, "17:00:00");
+        assert_eq!(rep_off.daily_rows[2].am_in, "08:00:00");
+        assert!(rep_off.daily_rows[2].ot_am_in.is_empty());
 
         let _ = fs::remove_dir_all(&temp);
     }

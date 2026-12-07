@@ -25,10 +25,44 @@ int compareNaturalId(const QString& a, const QString& b) {
 
 } // namespace
 
-EmployeeModel::EmployeeModel(QObject* parent) : QAbstractListModel(parent) {}
+EmployeeModel::EmployeeModel(QObject* parent) : QAbstractTableModel(parent) {}
 
 int EmployeeModel::rowCount(const QModelIndex& parent) const {
     return parent.isValid() ? 0 : view_rows_.size();
+}
+
+int EmployeeModel::columnCount(const QModelIndex& parent) const {
+    return parent.isValid() ? 0 : ColCount;
+}
+
+QVariant EmployeeModel::headerData(int section, Qt::Orientation orientation, int role) const {
+    if (orientation != Qt::Horizontal || role != Qt::DisplayRole) {
+        return {};
+    }
+    QString title;
+    switch (section) {
+    case ColUserId: title = QStringLiteral("Employee ID"); break;
+    case ColName: title = QStringLiteral("Employee Name"); break;
+    case ColRole: title = QStringLiteral("Role"); break;
+    case ColBiometrics: title = QStringLiteral("Biometrics"); break;
+    case ColStatus: title = QStringLiteral("Status"); break;
+    default: return {};
+    }
+    if (columnKeyFor(section) == sort_column_) {
+        title += sort_ascending_ ? QStringLiteral(" ▲") : QStringLiteral(" ▼");
+    }
+    return title;
+}
+
+QString EmployeeModel::columnKeyFor(int column) const {
+    switch (column) {
+    case ColUserId: return QStringLiteral("userId");
+    case ColName: return QStringLiteral("name");
+    case ColRole: return QStringLiteral("roleLabel");
+    case ColBiometrics: return QStringLiteral("biometrics");
+    case ColStatus: return QStringLiteral("status");
+    default: return QStringLiteral("userId");
+    }
 }
 
 QVariant EmployeeModel::data(const QModelIndex& index, int role) const {
@@ -36,6 +70,16 @@ QVariant EmployeeModel::data(const QModelIndex& index, int role) const {
         return {};
     }
     const Item& item = view_rows_[index.row()];
+    if (role == Qt::DisplayRole) {
+        switch (index.column()) {
+        case ColUserId: return item.userId;
+        case ColName: return item.name.isEmpty() ? QStringLiteral("(No name set)") : item.name;
+        case ColRole: return item.roleLabel;
+        case ColBiometrics: return item.biometrics;
+        case ColStatus: return item.status;
+        default: return {};
+        }
+    }
     switch (role) {
     case UidRole: return item.uid;
     case UserIdRole: return item.userId;
@@ -59,6 +103,7 @@ QVariant EmployeeModel::data(const QModelIndex& index, int role) const {
 
 QHash<int, QByteArray> EmployeeModel::roleNames() const {
     return {
+        {Qt::DisplayRole, "display"},
         {UidRole, "uid"},
         {UserIdRole, "userId"},
         {NameRole, "name"},
@@ -120,6 +165,7 @@ void EmployeeModel::setSortColumn(const QString& column, bool ascending) {
     sort_column_ = column;
     sort_ascending_ = ascending;
     emit filterChanged();
+    emit headerDataChanged(Qt::Horizontal, 0, ColCount - 1);
     rebuildView();
 }
 
@@ -189,7 +235,7 @@ void EmployeeModel::rebuildView() {
 void EmployeeModel::notifySelectionChanged() {
     if (!view_rows_.isEmpty()) {
         emit dataChanged(
-            index(0), index(view_rows_.size() - 1), QList<int>{IsSelectedRole});
+            index(0, 0), index(view_rows_.size() - 1, ColCount - 1), QList<int>{IsSelectedRole});
     }
     emit selectionChanged();
 }
@@ -493,10 +539,60 @@ void PreflightModel::setRows(const rust::Vec<PreflightItem>& rows) {
     emit countChanged();
 }
 
-DtrModel::DtrModel(QObject* parent) : QAbstractListModel(parent) {}
+DtrModel::DtrModel(QObject* parent) : QAbstractTableModel(parent) {}
 
 int DtrModel::rowCount(const QModelIndex& parent) const {
     return parent.isValid() ? 0 : view_rows_.size();
+}
+
+int DtrModel::columnCount(const QModelIndex& parent) const {
+    return parent.isValid() ? 0 : ColCount;
+}
+
+QVariant DtrModel::headerData(int section, Qt::Orientation orientation, int role) const {
+    if (orientation != Qt::Horizontal || role != Qt::DisplayRole) {
+        return {};
+    }
+    QString title;
+    switch (section) {
+    case ColDate: title = QStringLiteral("Date"); break;
+    case ColEmployeeId: title = QStringLiteral("ID"); break;
+    case ColEmployeeName: title = QStringLiteral("Name"); break;
+    case ColAmIn: title = QStringLiteral("AM In"); break;
+    case ColAmOut: title = QStringLiteral("AM Out"); break;
+    case ColPmIn: title = QStringLiteral("PM In"); break;
+    case ColPmOut: title = QStringLiteral("PM Out"); break;
+    case ColOtAmIn: title = QStringLiteral("OT AM In"); break;
+    case ColOtAmOut: title = QStringLiteral("OT AM Out"); break;
+    case ColOtPmIn: title = QStringLiteral("OT PM In"); break;
+    case ColOtPmOut: title = QStringLiteral("OT PM Out"); break;
+    case ColTotalHours: title = QStringLiteral("Hours"); break;
+    case ColStatus: title = QStringLiteral("Status"); break;
+    default: return {};
+    }
+    if (columnKeyFor(section) == sort_column_) {
+        title += sort_ascending_ ? QStringLiteral(" ▲") : QStringLiteral(" ▼");
+    }
+    return title;
+}
+
+QString DtrModel::columnKeyFor(int column) const {
+    switch (column) {
+    case ColDate: return QStringLiteral("date");
+    case ColEmployeeId: return QStringLiteral("employeeId");
+    case ColEmployeeName: return QStringLiteral("employeeName");
+    case ColAmIn: return QStringLiteral("amIn");
+    case ColAmOut: return QStringLiteral("amOut");
+    case ColPmIn: return QStringLiteral("pmIn");
+    case ColPmOut: return QStringLiteral("pmOut");
+    case ColOtAmIn: return QStringLiteral("otAmIn");
+    case ColOtAmOut: return QStringLiteral("otAmOut");
+    case ColOtPmIn: return QStringLiteral("otPmIn");
+    case ColOtPmOut: return QStringLiteral("otPmOut");
+    case ColTotalHours: return QStringLiteral("totalHours");
+    case ColStatus: return QStringLiteral("status");
+    default: return QStringLiteral("date");
+    }
 }
 
 QVariant DtrModel::data(const QModelIndex& index, int role) const {
@@ -504,6 +600,25 @@ QVariant DtrModel::data(const QModelIndex& index, int role) const {
         return {};
     }
     const Item& item = view_rows_[index.row()];
+    if (role == Qt::DisplayRole) {
+        auto dashOr = [](const QString& v) { return v.isEmpty() ? QStringLiteral("-") : v; };
+        switch (index.column()) {
+        case ColDate: return item.date;
+        case ColEmployeeId: return item.employeeId;
+        case ColEmployeeName: return item.employeeName;
+        case ColAmIn: return dashOr(item.amIn);
+        case ColAmOut: return dashOr(item.amOut);
+        case ColPmIn: return dashOr(item.pmIn);
+        case ColPmOut: return dashOr(item.pmOut);
+        case ColOtAmIn: return dashOr(item.otAmIn);
+        case ColOtAmOut: return dashOr(item.otAmOut);
+        case ColOtPmIn: return dashOr(item.otPmIn);
+        case ColOtPmOut: return dashOr(item.otPmOut);
+        case ColTotalHours: return dashOr(item.totalHours);
+        case ColStatus: return item.status;
+        default: return {};
+        }
+    }
     switch (role) {
     case DateRole: return item.date;
     case EmployeeIdRole: return item.employeeId;
@@ -512,8 +627,10 @@ QVariant DtrModel::data(const QModelIndex& index, int role) const {
     case AmOutRole: return item.amOut;
     case PmInRole: return item.pmIn;
     case PmOutRole: return item.pmOut;
-    case OtInRole: return item.otIn;
-    case OtOutRole: return item.otOut;
+    case OtAmInRole: return item.otAmIn;
+    case OtAmOutRole: return item.otAmOut;
+    case OtPmInRole: return item.otPmIn;
+    case OtPmOutRole: return item.otPmOut;
     case TotalHoursRole: return item.totalHours;
     case PunchCountRole: return item.punchCount;
     case StatusRole: return item.status;
@@ -524,6 +641,7 @@ QVariant DtrModel::data(const QModelIndex& index, int role) const {
 
 QHash<int, QByteArray> DtrModel::roleNames() const {
     return {
+        {Qt::DisplayRole, "display"},
         {DateRole, "date"},
         {EmployeeIdRole, "employeeId"},
         {EmployeeNameRole, "employeeName"},
@@ -531,8 +649,10 @@ QHash<int, QByteArray> DtrModel::roleNames() const {
         {AmOutRole, "amOut"},
         {PmInRole, "pmIn"},
         {PmOutRole, "pmOut"},
-        {OtInRole, "otIn"},
-        {OtOutRole, "otOut"},
+        {OtAmInRole, "otAmIn"},
+        {OtAmOutRole, "otAmOut"},
+        {OtPmInRole, "otPmIn"},
+        {OtPmOutRole, "otPmOut"},
         {TotalHoursRole, "totalHours"},
         {PunchCountRole, "punchCount"},
         {StatusRole, "status"},
@@ -552,8 +672,10 @@ void DtrModel::setRows(const rust::Vec<DtrDailyRowItem>& rows, const QString& ex
             toQString(r.am_out),
             toQString(r.pm_in),
             toQString(r.pm_out),
-            toQString(r.ot_in),
-            toQString(r.ot_out),
+            toQString(r.ot_am_in),
+            toQString(r.ot_am_out),
+            toQString(r.ot_pm_in),
+            toQString(r.ot_pm_out),
             toQString(r.total_hours),
             static_cast<int>(r.punch_count),
             toQString(r.status),
@@ -571,6 +693,7 @@ void DtrModel::setSortColumn(const QString& column, bool ascending) {
     sort_column_ = column;
     sort_ascending_ = ascending;
     emit filterChanged();
+    emit headerDataChanged(Qt::Horizontal, 0, ColCount - 1);
     rebuildView();
 }
 
@@ -600,10 +723,14 @@ void DtrModel::rebuildView() {
             cmp = QString::compare(a.pmIn, b.pmIn, Qt::CaseInsensitive);
         } else if (sort_column_ == QLatin1String("pmOut")) {
             cmp = QString::compare(a.pmOut, b.pmOut, Qt::CaseInsensitive);
-        } else if (sort_column_ == QLatin1String("otIn")) {
-            cmp = QString::compare(a.otIn, b.otIn, Qt::CaseInsensitive);
-        } else if (sort_column_ == QLatin1String("otOut")) {
-            cmp = QString::compare(a.otOut, b.otOut, Qt::CaseInsensitive);
+        } else if (sort_column_ == QLatin1String("otAmIn")) {
+            cmp = QString::compare(a.otAmIn, b.otAmIn, Qt::CaseInsensitive);
+        } else if (sort_column_ == QLatin1String("otAmOut")) {
+            cmp = QString::compare(a.otAmOut, b.otAmOut, Qt::CaseInsensitive);
+        } else if (sort_column_ == QLatin1String("otPmIn")) {
+            cmp = QString::compare(a.otPmIn, b.otPmIn, Qt::CaseInsensitive);
+        } else if (sort_column_ == QLatin1String("otPmOut")) {
+            cmp = QString::compare(a.otPmOut, b.otPmOut, Qt::CaseInsensitive);
         } else if (sort_column_ == QLatin1String("totalHours")) {
             const double ha = a.totalHours.isEmpty() ? -1.0 : a.totalHours.toDouble();
             const double hb = b.totalHours.isEmpty() ? -1.0 : b.totalHours.toDouble();

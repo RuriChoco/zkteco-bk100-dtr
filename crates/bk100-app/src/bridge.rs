@@ -135,8 +135,10 @@ pub mod ffi {
         am_out: String,
         pm_in: String,
         pm_out: String,
-        ot_in: String,
-        ot_out: String,
+        ot_am_in: String,
+        ot_am_out: String,
+        ot_pm_in: String,
+        ot_pm_out: String,
         total_hours: String,
         punch_count: usize,
         status: String,
@@ -244,12 +246,18 @@ pub mod ffi {
             to_date: &str,
             query: &str,
             issues_only: bool,
+            auto_half_day: bool,
+            weekend_as_ot: bool,
+            auto_extra_punch_ot: bool,
         ) -> DtrSnapshot;
         fn rust_export_dtr_daily_csv(
             from_date: &str,
             to_date: &str,
             query: &str,
             issues_only: bool,
+            auto_half_day: bool,
+            weekend_as_ot: bool,
+            auto_extra_punch_ot: bool,
             target_path: &str,
         ) -> ActionResult;
         fn rust_export_dtr_daily_xlsx(
@@ -257,6 +265,9 @@ pub mod ffi {
             to_date: &str,
             query: &str,
             issues_only: bool,
+            auto_half_day: bool,
+            weekend_as_ot: bool,
+            auto_extra_punch_ot: bool,
             target_path: &str,
         ) -> ActionResult;
         fn rust_export_dtr_raw_csv(
@@ -276,6 +287,9 @@ pub mod ffi {
             to_date: &str,
             query: &str,
             issues_only: bool,
+            auto_half_day: bool,
+            weekend_as_ot: bool,
+            auto_extra_punch_ot: bool,
             target_path: &str,
         ) -> ActionResult;
         fn rust_export_dpwh_template_xls(target_path: &str) -> ActionResult;

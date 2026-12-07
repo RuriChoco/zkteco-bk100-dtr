@@ -3,6 +3,7 @@
 #include "bk100-app/src/bridge.rs.h"
 
 #include <QAbstractListModel>
+#include <QAbstractTableModel>
 #include <QSet>
 #include <QString>
 #include <QVariantList>
@@ -11,7 +12,7 @@
 
 namespace bk100 {
 
-class EmployeeModel : public QAbstractListModel {
+class EmployeeModel : public QAbstractTableModel {
     Q_OBJECT
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
     Q_PROPERTY(int selectedCount READ selectedCount NOTIFY selectionChanged)
@@ -21,6 +22,15 @@ class EmployeeModel : public QAbstractListModel {
     Q_PROPERTY(bool sortAscending READ sortAscending NOTIFY filterChanged)
 
 public:
+    enum Columns {
+        ColUserId = 0,
+        ColName = 1,
+        ColRole = 2,
+        ColBiometrics = 3,
+        ColStatus = 4,
+        ColCount = 5,
+    };
+
     enum Roles {
         UidRole = Qt::UserRole + 1,
         UserIdRole,
@@ -43,12 +53,18 @@ public:
     explicit EmployeeModel(QObject* parent = nullptr);
 
     int rowCount(const QModelIndex& parent = QModelIndex()) const override;
+    int columnCount(const QModelIndex& parent = QModelIndex()) const override;
     QVariant data(const QModelIndex& index, int role = Qt::DisplayRole) const override;
+    QVariant headerData(
+        int section,
+        Qt::Orientation orientation,
+        int role = Qt::DisplayRole) const override;
     QHash<int, QByteArray> roleNames() const override;
 
     void setRows(const rust::Vec<EmployeeRow>& rows);
     void setSearchQuery(const QString& query);
     void setSortColumn(const QString& column, bool ascending);
+    Q_INVOKABLE QString columnKeyFor(int column) const;
 
     QString searchQuery() const { return search_query_; }
     QString sortColumn() const { return sort_column_; }
@@ -206,13 +222,30 @@ private:
     QVector<Item> rows_;
 };
 
-class DtrModel : public QAbstractListModel {
+class DtrModel : public QAbstractTableModel {
     Q_OBJECT
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
     Q_PROPERTY(QString sortColumn READ sortColumn NOTIFY filterChanged)
     Q_PROPERTY(bool sortAscending READ sortAscending NOTIFY filterChanged)
 
 public:
+    enum Columns {
+        ColDate = 0,
+        ColEmployeeId = 1,
+        ColEmployeeName = 2,
+        ColAmIn = 3,
+        ColAmOut = 4,
+        ColPmIn = 5,
+        ColPmOut = 6,
+        ColOtAmIn = 7,
+        ColOtAmOut = 8,
+        ColOtPmIn = 9,
+        ColOtPmOut = 10,
+        ColTotalHours = 11,
+        ColStatus = 12,
+        ColCount = 13,
+    };
+
     enum Roles {
         DateRole = Qt::UserRole + 1,
         EmployeeIdRole,
@@ -221,8 +254,10 @@ public:
         AmOutRole,
         PmInRole,
         PmOutRole,
-        OtInRole,
-        OtOutRole,
+        OtAmInRole,
+        OtAmOutRole,
+        OtPmInRole,
+        OtPmOutRole,
         TotalHoursRole,
         PunchCountRole,
         StatusRole,
@@ -232,11 +267,17 @@ public:
     explicit DtrModel(QObject* parent = nullptr);
 
     int rowCount(const QModelIndex& parent = QModelIndex()) const override;
+    int columnCount(const QModelIndex& parent = QModelIndex()) const override;
     QVariant data(const QModelIndex& index, int role = Qt::DisplayRole) const override;
+    QVariant headerData(
+        int section,
+        Qt::Orientation orientation,
+        int role = Qt::DisplayRole) const override;
     QHash<int, QByteArray> roleNames() const override;
 
     void setRows(const rust::Vec<DtrDailyRowItem>& rows, const QString& exact_employee_id);
     void setSortColumn(const QString& column, bool ascending);
+    Q_INVOKABLE QString columnKeyFor(int column) const;
 
     QString sortColumn() const { return sort_column_; }
     bool sortAscending() const { return sort_ascending_; }
@@ -254,8 +295,10 @@ private:
         QString amOut;
         QString pmIn;
         QString pmOut;
-        QString otIn;
-        QString otOut;
+        QString otAmIn;
+        QString otAmOut;
+        QString otPmIn;
+        QString otPmOut;
         QString totalHours;
         int punchCount = 0;
         QString status;

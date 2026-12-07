@@ -126,6 +126,70 @@ Item {
                 }
             }
 
+            // Configurable DTR & Overtime punch classification rules
+            GroupBox {
+                Layout.fillWidth: true
+                padding: 14
+                title: qsTr("Attendance & Overtime Rules")
+                font.pointSize: TypeScale.body
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 10
+
+                    CheckBox {
+                        Layout.fillWidth: true
+                        checked: appController.dtrAutoHalfDay
+                        text: qsTr("Auto-detect half-day AM and PM shifts")
+                        font.pointSize: TypeScale.body
+                        onToggled: appController.dtrAutoHalfDay = checked
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 24
+                        Layout.topMargin: -6
+                        text: qsTr("Automatically places 2-punch half-day logs into AM In/Out or PM In/Out based on punch timestamps.")
+                        font.pointSize: TypeScale.caption
+                        color: root.palette.placeholderText
+                        wrapMode: Text.WordWrap
+                    }
+
+                    CheckBox {
+                        Layout.fillWidth: true
+                        checked: appController.dtrWeekendAsOt
+                        text: qsTr("Treat Saturday and Sunday punches as Overtime")
+                        font.pointSize: TypeScale.body
+                        onToggled: appController.dtrWeekendAsOt = checked
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 24
+                        Layout.topMargin: -6
+                        text: qsTr("Routes weekend scans into OT AM/PM even when staff did not press the OT key on the BK100 Pro.")
+                        font.pointSize: TypeScale.caption
+                        color: root.palette.placeholderText
+                        wrapMode: Text.WordWrap
+                    }
+
+                    CheckBox {
+                        Layout.fillWidth: true
+                        checked: appController.dtrAutoExtraPunchOt
+                        text: qsTr("Treat extra weekday punches (6+ taps) as Overtime")
+                        font.pointSize: TypeScale.body
+                        onToggled: appController.dtrAutoExtraPunchOt = checked
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 24
+                        Layout.topMargin: -6
+                        text: qsTr("Routes 5th and 6th punches on regular workdays into OT AM/PM when the OT key was not pressed.")
+                        font.pointSize: TypeScale.caption
+                        color: root.palette.placeholderText
+                        wrapMode: Text.WordWrap
+                    }
+                }
+            }
+
             // Calm USB-only snapshot summary (detailed checks collapsed by default)
             GroupBox {
                 Layout.fillWidth: true

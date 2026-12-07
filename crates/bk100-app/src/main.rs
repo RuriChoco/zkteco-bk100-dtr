@@ -6,7 +6,8 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 use bk100_core::attlog::{
-    analyze_dtr, export_dtr_daily_csv, export_dtr_raw_csv, DtrIssueSeverity,
+    analyze_dtr, analyze_dtr_with_rules, export_dtr_daily_csv, export_dtr_raw_csv,
+    DtrIssueSeverity, DtrRules,
 };
 use bk100_core::config::{evaluate_config, export_diagnostic_report, ConfigSeverity};
 use bk100_core::csv_io::{export_roster_csv, export_roster_csv_template, CsvRowAction};
@@ -800,11 +801,15 @@ pub fn rust_clear_attlog() {
     guard.clear_attlog();
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn rust_get_dtr_snapshot(
     from_date: &str,
     to_date: &str,
     query: &str,
     issues_only: bool,
+    auto_half_day: bool,
+    weekend_as_ot: bool,
+    auto_extra_punch_ot: bool,
 ) -> ffi::DtrSnapshot {
     let guard = session().lock().expect("session lock");
 
@@ -842,7 +847,12 @@ pub fn rust_get_dtr_snapshot(
 
     let from = parse_optional_date(from_date);
     let to = parse_optional_date(to_date);
-    let report = analyze_dtr(att, from, to, query, issues_only);
+    let rules = DtrRules {
+        auto_half_day,
+        weekend_as_ot,
+        auto_extra_punch_ot,
+    };
+    let report = analyze_dtr_with_rules(att, from, to, query, issues_only, rules);
 
     let daily_rows: Vec<ffi::DtrDailyRowItem> = report
         .daily_rows
@@ -855,8 +865,10 @@ pub fn rust_get_dtr_snapshot(
             am_out: r.am_out.clone(),
             pm_in: r.pm_in.clone(),
             pm_out: r.pm_out.clone(),
-            ot_in: r.ot_in.clone(),
-            ot_out: r.ot_out.clone(),
+            ot_am_in: r.ot_am_in.clone(),
+            ot_am_out: r.ot_am_out.clone(),
+            ot_pm_in: r.ot_pm_in.clone(),
+            ot_pm_out: r.ot_pm_out.clone(),
             total_hours: r.total_hours.clone(),
             punch_count: r.punch_count,
             status: r.status.clone(),
@@ -911,11 +923,15 @@ pub fn rust_get_dtr_snapshot(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn rust_export_dtr_daily_csv(
     from_date: &str,
     to_date: &str,
     query: &str,
     issues_only: bool,
+    auto_half_day: bool,
+    weekend_as_ot: bool,
+    auto_extra_punch_ot: bool,
     target_path: &str,
 ) -> ffi::ActionResult {
     let guard = session().lock().expect("session lock");
@@ -927,12 +943,18 @@ pub fn rust_export_dtr_daily_csv(
             saved_path: String::new(),
         };
     };
-    let report = analyze_dtr(
+    let rules = DtrRules {
+        auto_half_day,
+        weekend_as_ot,
+        auto_extra_punch_ot,
+    };
+    let report = analyze_dtr_with_rules(
         att,
         parse_optional_date(from_date),
         parse_optional_date(to_date),
         query,
         issues_only,
+        rules,
     );
     match export_dtr_daily_csv(&report.daily_rows, Path::new(target_path)) {
         Ok(count) => ffi::ActionResult {
@@ -988,11 +1010,15 @@ pub fn rust_export_dtr_raw_csv(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn rust_export_dtr_daily_xlsx(
     from_date: &str,
     to_date: &str,
     query: &str,
     issues_only: bool,
+    auto_half_day: bool,
+    weekend_as_ot: bool,
+    auto_extra_punch_ot: bool,
     target_path: &str,
 ) -> ffi::ActionResult {
     let guard = session().lock().expect("session lock");
@@ -1004,12 +1030,18 @@ pub fn rust_export_dtr_daily_xlsx(
             saved_path: String::new(),
         };
     };
-    let report = analyze_dtr(
+    let rules = DtrRules {
+        auto_half_day,
+        weekend_as_ot,
+        auto_extra_punch_ot,
+    };
+    let report = analyze_dtr_with_rules(
         att,
         parse_optional_date(from_date),
         parse_optional_date(to_date),
         query,
         issues_only,
+        rules,
     );
     match export_dtr_daily_xlsx(&report.daily_rows, Path::new(target_path)) {
         Ok(count) => ffi::ActionResult {
@@ -1065,11 +1097,15 @@ pub fn rust_export_dtr_raw_xlsx(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn rust_export_dpwh_dtr_xlsx(
     from_date: &str,
     to_date: &str,
     query: &str,
     issues_only: bool,
+    auto_half_day: bool,
+    weekend_as_ot: bool,
+    auto_extra_punch_ot: bool,
     target_path: &str,
 ) -> ffi::ActionResult {
     let guard = session().lock().expect("session lock");
@@ -1082,12 +1118,18 @@ pub fn rust_export_dpwh_dtr_xlsx(
             saved_path: String::new(),
         };
     };
-    let report = analyze_dtr(
+    let rules = DtrRules {
+        auto_half_day,
+        weekend_as_ot,
+        auto_extra_punch_ot,
+    };
+    let report = analyze_dtr_with_rules(
         att,
         parse_optional_date(from_date),
         parse_optional_date(to_date),
         query,
         issues_only,
+        rules,
     );
     match export_dpwh_dtr_xlsx(&report.daily_rows, Path::new(target_path)) {
         Ok(sheet_count) => ffi::ActionResult {

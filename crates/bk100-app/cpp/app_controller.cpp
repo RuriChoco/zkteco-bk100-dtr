@@ -56,6 +56,10 @@ AppController::AppController(const QString& initial_folder, QObject* parent)
     if (default_export_format_ != QLatin1String("xlsx")) {
         default_export_format_ = QStringLiteral("csv");
     }
+    dtr_auto_half_day_ = settings_.value(QStringLiteral("dtrAutoHalfDay"), true).toBool();
+    dtr_weekend_as_ot_ = settings_.value(QStringLiteral("dtrWeekendAsOt"), true).toBool();
+    dtr_auto_extra_punch_ot_ =
+        settings_.value(QStringLiteral("dtrAutoExtraPunchOt"), true).toBool();
 
     if (auto* hints = QGuiApplication::styleHints()) {
         connect(hints, &QStyleHints::colorSchemeChanged, this, [this](Qt::ColorScheme) {
@@ -250,6 +254,36 @@ void AppController::setDefaultExportFormat(const QString& fmt) {
     default_export_format_ = norm;
     settings_.setValue(QStringLiteral("defaultExportFormat"), default_export_format_);
     emit settingsChanged();
+}
+
+void AppController::setDtrAutoHalfDay(bool enabled) {
+    if (dtr_auto_half_day_ == enabled) {
+        return;
+    }
+    dtr_auto_half_day_ = enabled;
+    settings_.setValue(QStringLiteral("dtrAutoHalfDay"), dtr_auto_half_day_);
+    emit settingsChanged();
+    refreshDtrSnapshot(false);
+}
+
+void AppController::setDtrWeekendAsOt(bool enabled) {
+    if (dtr_weekend_as_ot_ == enabled) {
+        return;
+    }
+    dtr_weekend_as_ot_ = enabled;
+    settings_.setValue(QStringLiteral("dtrWeekendAsOt"), dtr_weekend_as_ot_);
+    emit settingsChanged();
+    refreshDtrSnapshot(false);
+}
+
+void AppController::setDtrAutoExtraPunchOt(bool enabled) {
+    if (dtr_auto_extra_punch_ot_ == enabled) {
+        return;
+    }
+    dtr_auto_extra_punch_ot_ = enabled;
+    settings_.setValue(QStringLiteral("dtrAutoExtraPunchOt"), dtr_auto_extra_punch_ot_);
+    emit settingsChanged();
+    refreshDtrSnapshot(false);
 }
 
 QString AppController::urlToLocalFile(const QUrl& url) const {
@@ -587,12 +621,18 @@ QVariantMap AppController::exportData(
                         dtr_to_date_.toStdString(),
                         active_query.toStdString(),
                         dtr_issues_only_,
+                        dtr_auto_half_day_,
+                        dtr_weekend_as_ot_,
+                        dtr_auto_extra_punch_ot_,
                         path_str)
                   : rust_export_dtr_daily_csv(
                         dtr_from_date_.toStdString(),
                         dtr_to_date_.toStdString(),
                         active_query.toStdString(),
                         dtr_issues_only_,
+                        dtr_auto_half_day_,
+                        dtr_weekend_as_ot_,
+                        dtr_auto_extra_punch_ot_,
                         path_str);
     } else if (dataset_key == QLatin1String("dtr_raw")) {
         res = is_xlsx
@@ -612,6 +652,9 @@ QVariantMap AppController::exportData(
             dtr_to_date_.toStdString(),
             active_query.toStdString(),
             dtr_issues_only_,
+            dtr_auto_half_day_,
+            dtr_weekend_as_ot_,
+            dtr_auto_extra_punch_ot_,
             path_str);
     }
 
@@ -666,7 +709,8 @@ void AppController::refreshSessionSnapshot() {
 
 void AppController::refreshDtrSnapshot(bool rebuild_index) {
     if (rebuild_index) {
-        const DtrSnapshot all_snap = rust_get_dtr_snapshot("", "", "", false);
+        const DtrSnapshot all_snap = rust_get_dtr_snapshot(
+            "", "", "", false, dtr_auto_half_day_, dtr_weekend_as_ot_, dtr_auto_extra_punch_ot_);
         QMap<QString, QString> unique_emp;
         for (const auto& r : all_snap.daily_rows) {
             const QString id = r2q(r.employee_id);
@@ -693,7 +737,10 @@ void AppController::refreshDtrSnapshot(bool rebuild_index) {
         dtr_from_date_.toStdString(),
         dtr_to_date_.toStdString(),
         dtr_query_.toStdString(),
-        dtr_issues_only_);
+        dtr_issues_only_,
+        dtr_auto_half_day_,
+        dtr_weekend_as_ot_,
+        dtr_auto_extra_punch_ot_);
 
     dtr_view_state_ = r2q(snap.view_state);
     dtr_source_path_ = r2q(snap.source_path);

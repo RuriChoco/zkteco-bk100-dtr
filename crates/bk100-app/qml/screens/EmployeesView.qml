@@ -15,11 +15,6 @@ Item {
     property bool sortAsc: true
 
     readonly property int selectedCount: appController.employeeModel.selectedCount
-    readonly property int colIdWidth: 110
-    readonly property int colRoleWidth: 120
-    readonly property int colBioWidth: 160
-    readonly property int colStatusWidth: 140
-    readonly property int colSpacing: 10
 
     function syncSelectedEmployee() {
         if (appController.employeeModel.selectedCount > 0) {
@@ -303,237 +298,185 @@ Item {
                 const idx = appController.employeeModel.indexOfUid(uid)
                 if (idx >= 0) {
                     appController.employeeModel.selectSingle(idx)
-                    empList.positionViewAtIndex(idx, ListView.Center)
+                    empTable.positionViewAtRow(idx, TableView.AlignVCenter)
                     root.syncSelectedEmployee()
                 }
             }
         }
 
-        // Employee Table
-        Frame {
+        // Native Qt 6 TableView + HorizontalHeaderView
+        Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            color: root.palette.base
+            border.color: root.palette.mid
+            border.width: 1
 
             ColumnLayout {
                 anchors.fill: parent
-                spacing: 4
+                anchors.margins: 1
+                spacing: 0
 
-                // Sortable column header row (left-aligned to match data rows)
-                RowLayout {
+                Rectangle {
                     Layout.fillWidth: true
-                    Layout.leftMargin: 6
-                    Layout.rightMargin: 16
-                    spacing: root.colSpacing
+                    implicitHeight: Math.max(28, empHeader.implicitHeight)
+                    color: root.palette.mid
 
-                    ItemDelegate {
-                        leftPadding: 0
-                        rightPadding: 0
-                        Layout.preferredWidth: root.colIdWidth
-                        text: root.sortKey === "userId"
-                              ? qsTr("Employee ID %1").arg(root.sortAsc ? "^" : "v")
-                              : qsTr("Employee ID")
-                        font.pointSize: TypeScale.caption
-                        font.weight: Font.Medium
-                        onClicked: root.toggleSort("userId")
-                    }
-                    ItemDelegate {
-                        leftPadding: 0
-                        rightPadding: 0
-                        Layout.fillWidth: true
-                        text: root.sortKey === "name"
-                              ? qsTr("Employee Name %1").arg(root.sortAsc ? "^" : "v")
-                              : qsTr("Employee Name")
-                        font.pointSize: TypeScale.caption
-                        font.weight: Font.Medium
-                        onClicked: root.toggleSort("name")
-                    }
-                    ItemDelegate {
-                        leftPadding: 0
-                        rightPadding: 0
-                        Layout.preferredWidth: root.colRoleWidth
-                        text: root.sortKey === "roleLabel"
-                              ? qsTr("Role %1").arg(root.sortAsc ? "^" : "v")
-                              : qsTr("Role")
-                        font.pointSize: TypeScale.caption
-                        font.weight: Font.Medium
-                        onClicked: root.toggleSort("roleLabel")
-                    }
-                    ItemDelegate {
-                        leftPadding: 0
-                        rightPadding: 0
-                        Layout.preferredWidth: root.colBioWidth
-                        text: root.sortKey === "biometrics"
-                              ? qsTr("Biometrics %1").arg(root.sortAsc ? "^" : "v")
-                              : qsTr("Biometrics")
-                        font.pointSize: TypeScale.caption
-                        font.weight: Font.Medium
-                        onClicked: root.toggleSort("biometrics")
-                    }
-                    ItemDelegate {
-                        leftPadding: 0
-                        rightPadding: 0
-                        Layout.preferredWidth: root.colStatusWidth
-                        text: root.sortKey === "status"
-                              ? qsTr("Status %1").arg(root.sortAsc ? "^" : "v")
-                              : qsTr("Status")
-                        font.pointSize: TypeScale.caption
-                        font.weight: Font.Medium
-                        onClicked: root.toggleSort("status")
+                    HorizontalHeaderView {
+                        id: empHeader
+                        anchors.fill: parent
+                        syncView: empTable
+                        clip: true
+                        resizableColumns: true
+                        columnSpacing: 1
+                        delegate: HorizontalHeaderViewDelegate {
+                            id: headerCell
+                            required property int index
+
+                            TapHandler {
+                                onTapped: root.toggleSort(appController.employeeModel.columnKeyFor(headerCell.index))
+                            }
+                        }
                     }
                 }
 
-                MenuSeparator { Layout.fillWidth: true; Accessible.ignored: true }
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: 1
+                    color: root.palette.mid
+                    Accessible.ignored: true
+                }
 
                 Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
 
+                    // Gridline canvas sized only to populated rows so empty table area stays crisp palette.base
+                    Rectangle {
+                        visible: empTable.rows > 0
+                        x: -empTable.contentX
+                        y: -empTable.contentY
+                        width: Math.min(parent.width, empTable.contentWidth)
+                        height: Math.min(parent.height, empTable.contentHeight)
+                        color: root.palette.midlight
+                    }
+
+                    TableView {
+                        id: empTable
+                        anchors.fill: parent
+                        clip: true
+                        alternatingRows: true
+                        columnSpacing: 1
+                        rowSpacing: 1
+                        resizableColumns: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        activeFocusOnTab: true
+                        model: appController.employeeModel
+                        Accessible.role: Accessible.Table
+                        Accessible.name: qsTr("Employee Staff Table")
+
+                        columnWidthProvider: function(col) {
+                            const explicitW = empTable.explicitColumnWidth(col)
+                            if (explicitW >= 0) {
+                                return Math.max(60, explicitW)
+                            }
+                            const avail = Math.max(640, empTable.width - 4)
+                            if (col === 0) return 120
+                            if (col === 2) return 130
+                            if (col === 3) return 165
+                            if (col === 4) return 145
+                            return Math.max(180, avail - 120 - 130 - 165 - 145)
+                        }
+
+                        onWidthChanged: forceLayout()
+
+                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                        ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                        delegate: TableViewDelegate {
+                            id: cellDelegate
+
+                            required property bool isSelected
+                            required property bool hasError
+                            required property bool hasWarning
+
+                            implicitHeight: 30
+                            leftPadding: 8
+                            rightPadding: 8
+                            highlighted: isSelected
+                            palette.buttonText: (column === 4 && !isSelected)
+                                                ? (hasError
+                                                   ? Theme.errorFg
+                                                   : (hasWarning ? Theme.warningFg : root.palette.text))
+                                                : root.palette.text
+
+                            MouseArea {
+                                anchors.fill: parent
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                onClicked: function(mouse) {
+                                    empTable.forceActiveFocus()
+                                    if (mouse.button === Qt.RightButton) {
+                                        appController.employeeModel.ensureRowSelected(cellDelegate.row)
+                                        rowContextMenu.popup()
+                                    } else if (mouse.modifiers & Qt.ShiftModifier) {
+                                        appController.employeeModel.selectRange(cellDelegate.row)
+                                    } else if (mouse.modifiers & Qt.ControlModifier) {
+                                        appController.employeeModel.toggleSelect(cellDelegate.row)
+                                    } else {
+                                        appController.employeeModel.selectSingle(cellDelegate.row)
+                                    }
+                                    root.syncSelectedEmployee()
+                                }
+                                onDoubleClicked: function(mouse) {
+                                    if (mouse.button === Qt.LeftButton) {
+                                        appController.employeeModel.selectSingle(cellDelegate.row)
+                                        root.openEmployeeModal(true)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Label {
                         anchors.centerIn: parent
-                        visible: empList.count === 0
+                        visible: appController.employeeModel.count === 0
                         text: searchField.text.trim().length > 0
                               ? qsTr("No employees match your search.")
                               : qsTr("No employee records yet. Click Add Employee or Import CSV to populate this user.dat file.")
                         font.pointSize: TypeScale.body
                         color: root.palette.placeholderText
                     }
-
-                    ListView {
-                        id: empList
-                        anchors.fill: parent
-                        visible: count > 0
-                        clip: true
-                        reuseItems: true
-                        keyNavigationEnabled: true
-                        activeFocusOnTab: true
-                        currentIndex: appController.employeeModel.activeIndex
-                        model: appController.employeeModel
-                        Accessible.role: Accessible.Table
-                        Accessible.name: qsTr("Employee Staff Table")
-
-                        ScrollBar.vertical: ScrollBar {}
-
-                        delegate: ItemDelegate {
-                            id: rowDelegate
-
-                            required property int index
-                            required property int uid
-                            required property string userId
-                            required property string name
-                            required property string roleLabel
-                            required property string biometrics
-                            required property string status
-                            required property bool hasError
-                            required property bool hasWarning
-                            required property bool isSelected
-
-                            width: ListView.view.width
-                            leftPadding: 6
-                            rightPadding: 16
-                            highlighted: isSelected
-
-                            MouseArea {
-                                anchors.fill: parent
-                                acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                onClicked: function(mouse) {
-                                    empList.forceActiveFocus()
-                                    if (mouse.button === Qt.RightButton) {
-                                        appController.employeeModel.ensureRowSelected(rowDelegate.index)
-                                        rowContextMenu.popup()
-                                    } else if (mouse.modifiers & Qt.ShiftModifier) {
-                                        appController.employeeModel.selectRange(rowDelegate.index)
-                                    } else if (mouse.modifiers & Qt.ControlModifier) {
-                                        appController.employeeModel.toggleSelect(rowDelegate.index)
-                                    } else {
-                                        appController.employeeModel.selectSingle(rowDelegate.index)
-                                    }
-                                    root.syncSelectedEmployee()
-                                }
-                                onDoubleClicked: function(mouse) {
-                                    if (mouse.button === Qt.LeftButton) {
-                                        appController.employeeModel.selectSingle(rowDelegate.index)
-                                        root.openEmployeeModal(true)
-                                    }
-                                }
-                            }
-
-                            contentItem: RowLayout {
-                                spacing: root.colSpacing
-
-                                Label {
-                                    Layout.preferredWidth: root.colIdWidth
-                                    text: userId
-                                    font.pointSize: TypeScale.body
-                                    color: rowDelegate.highlighted
-                                           ? root.palette.highlightedText
-                                           : root.palette.windowText
-                                    elide: Text.ElideRight
-                                }
-                                Label {
-                                    Layout.fillWidth: true
-                                    text: name.length > 0 ? name : qsTr("(No name set)")
-                                    font.pointSize: TypeScale.body
-                                    color: rowDelegate.highlighted
-                                           ? root.palette.highlightedText
-                                           : root.palette.windowText
-                                    elide: Text.ElideRight
-                                }
-                                Label {
-                                    Layout.preferredWidth: root.colRoleWidth
-                                    text: roleLabel
-                                    font.pointSize: TypeScale.body
-                                    color: rowDelegate.highlighted
-                                           ? root.palette.highlightedText
-                                           : root.palette.windowText
-                                    elide: Text.ElideRight
-                                }
-                                Label {
-                                    Layout.preferredWidth: root.colBioWidth
-                                    text: biometrics
-                                    font.pointSize: TypeScale.body
-                                    color: rowDelegate.highlighted
-                                           ? root.palette.highlightedText
-                                           : root.palette.windowText
-                                    elide: Text.ElideRight
-                                }
-                                Label {
-                                    Layout.preferredWidth: root.colStatusWidth
-                                    text: status
-                                    font.pointSize: TypeScale.body
-                                    color: rowDelegate.highlighted
-                                           ? root.palette.highlightedText
-                                           : (hasError
-                                              ? Theme.errorFg
-                                              : (hasWarning ? Theme.warningFg : root.palette.windowText))
-                                    elide: Text.ElideRight
-                                }
-                            }
-                        }
-                    }
                 }
 
                 // Compact multi-selection status footer when multiple rows are selected
-                RowLayout {
+                Rectangle {
                     Layout.fillWidth: true
-                    Layout.leftMargin: 6
-                    Layout.rightMargin: 6
+                    implicitHeight: selFooterRow.implicitHeight + 8
+                    color: root.palette.window
                     visible: root.selectedCount > 1
 
-                    Label {
-                        text: qsTr("%1 of %2 employees selected (Ctrl+Click, Shift+Click, Ctrl+A, or right-click for actions)")
-                              .arg(root.selectedCount)
-                              .arg(appController.employeeModel.count)
-                        font.pointSize: TypeScale.caption
-                        color: root.palette.placeholderText
-                    }
+                    RowLayout {
+                        id: selFooterRow
+                        anchors.fill: parent
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
 
-                    Item { Layout.fillWidth: true; Accessible.ignored: true }
+                        Label {
+                            text: qsTr("%1 of %2 employees selected (Ctrl+Click, Shift+Click, Ctrl+A, or right-click for actions)")
+                                  .arg(root.selectedCount)
+                                  .arg(appController.employeeModel.count)
+                            font.pointSize: TypeScale.caption
+                            color: root.palette.placeholderText
+                        }
 
-                    Button {
-                        flat: true
-                        text: qsTr("Clear Selection")
-                        font.pointSize: TypeScale.caption
-                        onClicked: appController.employeeModel.clearSelection()
+                        Item { Layout.fillWidth: true; Accessible.ignored: true }
+
+                        Button {
+                            flat: true
+                            text: qsTr("Clear Selection")
+                            font.pointSize: TypeScale.caption
+                            onClicked: appController.employeeModel.clearSelection()
+                        }
                     }
                 }
             }

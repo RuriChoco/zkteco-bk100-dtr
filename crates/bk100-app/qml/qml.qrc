@@ -8,6 +8,7 @@
         <file>Bk100/Theme/Theme.qml</file>
         <file>Bk100/Theme/TypeScale.qml</file>
         <file>components/UsbSourceBar.qml</file>
+        <file>components/StatusFooterBar.qml</file>
         <file>components/StatusBanner.qml</file>
         <file>components/EmptyErrorState.qml</file>
         <file>components/TechnicalDrawer.qml</file>

@@ -37,6 +37,42 @@ Item {
         appController.setDtrSort(sortKey, sortAsc)
     }
 
+    function computeDtrColumnWidth(col) {
+        const minTotal = 992
+        const usable = Math.max(minTotal, Math.floor(dtrTable.width) - 12)
+        const extra = usable - minTotal
+        const wDate = 84 + Math.min(20, Math.floor(extra * 0.04))
+        const wId = 52 + Math.min(26, Math.floor(extra * 0.05))
+        const wRegTime = 64 + Math.min(16, Math.floor(extra * 0.03))
+        const wOtTime = 68 + Math.min(16, Math.floor(extra * 0.03))
+        const wHours = 58 + Math.min(20, Math.floor(extra * 0.04))
+        const usedByFixed = wDate + wId + (wRegTime * 4) + (wOtTime * 4) + wHours
+        const remForNameAndStatus = usable - usedByFixed
+        const extraForStatus = Math.max(0, remForNameAndStatus - 120 - 150)
+        const wStatus = 150 + Math.min(180, Math.round(extraForStatus * 0.45))
+        const wName = Math.max(120, usable - usedByFixed - wStatus)
+
+        if (col === 0) return wDate
+        if (col === 1) return wId
+        if (col === 2) return wName
+        if (col >= 3 && col <= 6) return wRegTime
+        if (col >= 7 && col <= 10) return wOtTime
+        if (col === 11) return wHours
+        return wStatus
+    }
+
+    function syncDtrTableLayout() {
+        if (dtrTable.width <= 0) {
+            return
+        }
+        dtrTable.forceLayout()
+        dtrHeader.forceLayout()
+        const maxX = Math.max(0, dtrTable.contentWidth - dtrTable.width)
+        if (dtrTable.contentX > maxX || dtrTable.contentX < 0) {
+            dtrTable.contentX = Math.max(0, Math.min(dtrTable.contentX, maxX))
+        }
+    }
+
     function openAttlogPicker() {
         const path = appController.pickOpenFile(
             qsTr("Open BK100 Pro Attendance Log"),
@@ -75,57 +111,69 @@ Item {
         spacing: 12
         visible: appController.dtrViewState === "loaded"
 
-        // Top controls & Employee Index bar (2 compact rows to avoid horizontal clipping)
+        // Top controls & Employee Index bar (responsive wrapping to avoid horizontal clipping)
         ColumnLayout {
             Layout.fillWidth: true
             spacing: 8
 
-            RowLayout {
+            GridLayout {
                 Layout.fillWidth: true
-                spacing: 8
+                columns: root.width < 920 ? 1 : 2
+                columnSpacing: 8
+                rowSpacing: 8
 
-                Button {
-                    text: qsTr("Load Attendance File...")
-                    icon.name: "document-open"
-                    font.pointSize: TypeScale.body
-                    onClicked: root.openAttlogPicker()
+                RowLayout {
+                    Layout.fillWidth: root.width < 920
+                    spacing: 8
+
+                    Button {
+                        text: qsTr("Load Attendance File...")
+                        icon.name: "document-open"
+                        font.pointSize: TypeScale.body
+                        onClicked: root.openAttlogPicker()
+                    }
+
+                    Label {
+                        text: qsTr("Employee Index:")
+                        font.pointSize: TypeScale.caption
+                    }
+
+                    ComboBox {
+                        id: empIndexCombo
+                        Layout.preferredWidth: 200
+                        font.pointSize: TypeScale.body
+                        model: appController.dtrEmployeeIndexOptions
+                        onActivated: root.applyFilters()
+                    }
                 }
 
-                Label {
-                    text: qsTr("Employee Index:")
-                    font.pointSize: TypeScale.caption
-                }
-
-                ComboBox {
-                    id: empIndexCombo
-                    Layout.preferredWidth: 210
-                    font.pointSize: TypeScale.body
-                    model: appController.dtrEmployeeIndexOptions
-                    onActivated: root.applyFilters()
-                }
-
-                TextField {
-                    id: searchField
+                RowLayout {
                     Layout.fillWidth: true
-                    Layout.minimumWidth: 140
-                    placeholderText: qsTr("Search by ID or Name")
-                    font.pointSize: TypeScale.body
-                    onTextChanged: root.applyFilters()
-                }
+                    spacing: 8
 
-                CheckBox {
-                    id: issuesOnlyCheck
-                    text: qsTr("Issues only")
-                    font.pointSize: TypeScale.body
-                    onToggled: root.applyFilters()
-                }
+                    TextField {
+                        id: searchField
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 140
+                        placeholderText: qsTr("Search by ID or Name")
+                        font.pointSize: TypeScale.body
+                        onTextChanged: root.applyFilters()
+                    }
 
-                Button {
-                    highlighted: true
-                    text: qsTr("Export...")
-                    icon.name: "document-save-as"
-                    font.pointSize: TypeScale.body
-                    onClicked: root.openExportRequested()
+                    CheckBox {
+                        id: issuesOnlyCheck
+                        text: qsTr("Issues only")
+                        font.pointSize: TypeScale.body
+                        onToggled: root.applyFilters()
+                    }
+
+                    Button {
+                        highlighted: true
+                        text: qsTr("Export...")
+                        icon.name: "document-save-as"
+                        font.pointSize: TypeScale.body
+                        onClicked: root.openExportRequested()
+                    }
                 }
             }
 
@@ -235,7 +283,9 @@ Item {
                         anchors.fill: parent
                         syncView: dtrTable
                         clip: true
-                        resizableColumns: true
+                        interactive: false
+                        resizableColumns: false
+                        boundsBehavior: Flickable.StopAtBounds
                         columnSpacing: 1
                         delegate: HorizontalHeaderViewDelegate {
                             id: dtrHeaderCell
@@ -259,23 +309,35 @@ Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
 
+                    // Gridline canvas bounded to the visible populated cell region inside the viewport
                     Rectangle {
                         visible: dtrTable.rows > 0
-                        x: -dtrTable.contentX
-                        y: -dtrTable.contentY
-                        width: Math.min(parent.width, dtrTable.contentWidth)
-                        height: Math.min(parent.height, dtrTable.contentHeight)
+                        x: Math.max(0, dtrTable.originX - dtrTable.contentX)
+                        y: Math.max(0, dtrTable.originY - dtrTable.contentY)
+                        width: Math.max(
+                            0,
+                            Math.min(parent.width, dtrTable.originX + dtrTable.contentWidth - dtrTable.contentX) - x
+                        )
+                        height: Math.max(
+                            0,
+                            Math.min(parent.height, dtrTable.originY + dtrTable.contentHeight - dtrTable.contentY) - y
+                        )
                         color: root.palette.midlight
+                        Accessible.ignored: true
                     }
 
                     TableView {
                         id: dtrTable
+                        objectName: "dtrTable"
                         anchors.fill: parent
                         clip: true
                         alternatingRows: true
                         columnSpacing: 1
                         rowSpacing: 1
-                        resizableColumns: true
+                        resizableColumns: false
+                        flickableDirection: dtrTable.contentWidth > dtrTable.width
+                                            ? Flickable.AutoFlickIfNeeded
+                                            : Flickable.VerticalFlick
                         boundsBehavior: Flickable.StopAtBounds
                         activeFocusOnTab: true
                         model: appController.dtrModel
@@ -283,21 +345,13 @@ Item {
                         Accessible.name: qsTr("Schedule Time Data Table")
 
                         columnWidthProvider: function(col) {
-                            const explicitW = dtrTable.explicitColumnWidth(col)
-                            if (explicitW >= 0) {
-                                return Math.max(48, explicitW)
-                            }
-                            const avail = Math.max(1020, dtrTable.width - 12)
-                            const fixedTotal = 88 + 54 + 68 * 8 + 56 + 146
-                            if (col === 0) return 88
-                            if (col === 1) return 54
-                            if (col === 2) return Math.max(120, avail - fixedTotal)
-                            if (col >= 3 && col <= 10) return 68
-                            if (col === 11) return 56
-                            return 146
+                            return root.computeDtrColumnWidth(col)
                         }
 
-                        onWidthChanged: forceLayout()
+                        Component.onCompleted: Qt.callLater(root.syncDtrTableLayout)
+                        onWidthChanged: Qt.callLater(root.syncDtrTableLayout)
+                        onVisibleChanged: if (visible) Qt.callLater(root.syncDtrTableLayout)
+                        onRowsChanged: Qt.callLater(root.syncDtrTableLayout)
 
                         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                         ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }

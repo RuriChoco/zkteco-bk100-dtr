@@ -83,7 +83,6 @@ ApplicationWindow {
         screenTitle: root.screenTitleMap[root.currentScreen] ?? qsTr("Home")
         showBackButton: root.currentScreen !== "home"
         folderDisplay: appController.folderDisplay
-        summaryText: appController.summaryText
         onBackRequested: root.currentScreen = "home"
         onSelectUsbRequested: usbDialogLoader.active = true
         onRefreshRequested: appController.reloadFolder()
@@ -137,6 +136,25 @@ ApplicationWindow {
             SettingsView {
                 onSelectUsbRequested: usbDialogLoader.active = true
             }
+        }
+
+        StatusFooterBar {
+            Layout.fillWidth: true
+            visible: (root.currentScreen === "employees"
+                      && appController.viewState === "loaded"
+                      && appController.summaryText.length > 0)
+                     || (root.currentScreen === "schedule"
+                         && appController.dtrViewState === "loaded"
+                         && appController.dtrSummaryText.length > 0)
+            summaryText: root.currentScreen === "employees"
+                         ? appController.summaryText
+                         : (root.currentScreen === "schedule" ? appController.dtrSummaryText : "")
+            detailText: (root.currentScreen === "employees"
+                         && appController.employeeModel.count !== appController.employeeCount)
+                        ? qsTr("Showing %1 of %2")
+                          .arg(appController.employeeModel.count)
+                          .arg(appController.employeeCount)
+                        : ""
         }
     }
 

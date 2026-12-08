@@ -106,6 +106,29 @@ Item {
         syncSelectedEmployee()
     }
 
+    function computeEmployeeColumnWidth(col) {
+        const usable = Math.max(560, Math.floor(empTable.width) - 4)
+        const w0 = Math.max(96, Math.min(150, Math.round(usable * 0.12)))
+        const w2 = Math.max(100, Math.min(160, Math.round(usable * 0.13)))
+        const w3 = Math.max(135, Math.min(220, Math.round(usable * 0.18)))
+        const w4 = Math.max(130, Math.min(280, Math.round(usable * 0.21)))
+        const w1 = Math.max(160, usable - w0 - w2 - w3 - w4)
+        if (col === 0) return w0
+        if (col === 1) return w1
+        if (col === 2) return w2
+        if (col === 3) return w3
+        return w4
+    }
+
+    function syncEmployeeTableLayout() {
+        if (empTable.width <= 0) {
+            return
+        }
+        empTable.contentX = 0
+        empTable.forceLayout()
+        empHeader.forceLayout()
+    }
+
     Shortcut {
         sequence: "Ctrl+N"
         enabled: root.visible && appController.viewState === "loaded"
@@ -206,82 +229,94 @@ Item {
         spacing: 12
         visible: appController.viewState === "loaded"
 
-        // Action strip
-        RowLayout {
+        // Responsive action strip: single row at >= 1020px, two rows on narrower windows
+        GridLayout {
             Layout.fillWidth: true
-            spacing: 8
+            columns: root.width < 1020 ? 1 : 2
+            columnSpacing: 8
+            rowSpacing: 8
 
-            Button {
-                text: qsTr("Add Employee")
-                icon.name: "list-add"
-                font.pointSize: TypeScale.body
-                onClicked: root.openEmployeeModal(false)
-            }
+            RowLayout {
+                Layout.fillWidth: root.width < 1020
+                spacing: 8
 
-            Button {
-                enabled: root.selectedCount === 1
-                text: qsTr("Edit")
-                icon.name: "document-properties"
-                font.pointSize: TypeScale.body
-                onClicked: root.openEmployeeModal(true)
-            }
+                Button {
+                    text: qsTr("Add Employee")
+                    icon.name: "list-add"
+                    font.pointSize: TypeScale.body
+                    onClicked: root.openEmployeeModal(false)
+                }
 
-            Button {
-                enabled: root.selectedCount > 0
-                text: root.selectedCount > 1
-                      ? qsTr("Remove (%1)").arg(root.selectedCount)
-                      : qsTr("Remove")
-                icon.name: "list-remove"
-                font.pointSize: TypeScale.body
-                onClicked: root.requestRemoveSelected()
-            }
+                Button {
+                    enabled: root.selectedCount === 1
+                    text: qsTr("Edit")
+                    icon.name: "document-properties"
+                    font.pointSize: TypeScale.body
+                    onClicked: root.openEmployeeModal(true)
+                }
 
-            Button {
-                enabled: appController.canUndo
-                text: qsTr("Undo")
-                icon.name: "edit-undo"
-                font.pointSize: TypeScale.body
-                onClicked: {
-                    appController.undo()
-                    root.syncSelectedEmployee()
+                Button {
+                    enabled: root.selectedCount > 0
+                    text: root.selectedCount > 1
+                          ? qsTr("Remove (%1)").arg(root.selectedCount)
+                          : qsTr("Remove")
+                    icon.name: "list-remove"
+                    font.pointSize: TypeScale.body
+                    onClicked: root.requestRemoveSelected()
+                }
+
+                Button {
+                    enabled: appController.canUndo
+                    text: qsTr("Undo")
+                    icon.name: "edit-undo"
+                    font.pointSize: TypeScale.body
+                    onClicked: {
+                        appController.undo()
+                        root.syncSelectedEmployee()
+                    }
+                }
+
+                Button {
+                    text: qsTr("Import CSV...")
+                    icon.name: "document-open"
+                    font.pointSize: TypeScale.body
+                    onClicked: csvDialogLoader.active = true
                 }
             }
 
-            Button {
-                text: qsTr("Import CSV...")
-                icon.name: "document-open"
-                font.pointSize: TypeScale.body
-                onClicked: csvDialogLoader.active = true
-            }
-
-            TextField {
-                id: searchField
+            RowLayout {
                 Layout.fillWidth: true
-                Layout.minimumWidth: 160
-                placeholderText: qsTr("Search by ID or Name")
-                font.pointSize: TypeScale.body
-                onTextChanged: {
-                    appController.setEmployeeSearch(text)
-                    root.syncSelectedEmployee()
+                spacing: 8
+
+                TextField {
+                    id: searchField
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 140
+                    placeholderText: qsTr("Search by ID or Name")
+                    font.pointSize: TypeScale.body
+                    onTextChanged: {
+                        appController.setEmployeeSearch(text)
+                        root.syncSelectedEmployee()
+                    }
                 }
-            }
 
-            Button {
-                checkable: true
-                checked: root.showTechnicalDrawer
-                text: qsTr("Technical Details")
-                icon.name: "help-about"
-                font.pointSize: TypeScale.body
-                onToggled: root.showTechnicalDrawer = checked
-            }
+                Button {
+                    checkable: true
+                    checked: root.showTechnicalDrawer
+                    text: qsTr("Technical Details")
+                    icon.name: "help-about"
+                    font.pointSize: TypeScale.body
+                    onToggled: root.showTechnicalDrawer = checked
+                }
 
-            Button {
-                highlighted: true
-                enabled: appController.canSave
-                text: qsTr("Save to USB Drive")
-                icon.name: "document-save"
-                font.pointSize: TypeScale.body
-                onClicked: root.saveEmployeeDatabase()
+                Button {
+                    highlighted: true
+                    enabled: appController.canSave
+                    text: qsTr("Save to USB Drive")
+                    icon.name: "document-save"
+                    font.pointSize: TypeScale.body
+                    onClicked: root.saveEmployeeDatabase()
+                }
             }
         }
 
@@ -327,7 +362,9 @@ Item {
                         anchors.fill: parent
                         syncView: empTable
                         clip: true
-                        resizableColumns: true
+                        interactive: false
+                        resizableColumns: false
+                        boundsBehavior: Flickable.StopAtBounds
                         columnSpacing: 1
                         delegate: HorizontalHeaderViewDelegate {
                             id: headerCell
@@ -351,24 +388,33 @@ Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
 
-                    // Gridline canvas sized only to populated rows so empty table area stays crisp palette.base
+                    // Gridline canvas bounded to the visible populated cell region inside the viewport
                     Rectangle {
                         visible: empTable.rows > 0
-                        x: -empTable.contentX
-                        y: -empTable.contentY
-                        width: Math.min(parent.width, empTable.contentWidth)
-                        height: Math.min(parent.height, empTable.contentHeight)
+                        x: Math.max(0, empTable.originX - empTable.contentX)
+                        y: Math.max(0, empTable.originY - empTable.contentY)
+                        width: Math.max(
+                            0,
+                            Math.min(parent.width, empTable.originX + empTable.contentWidth - empTable.contentX) - x
+                        )
+                        height: Math.max(
+                            0,
+                            Math.min(parent.height, empTable.originY + empTable.contentHeight - empTable.contentY) - y
+                        )
                         color: root.palette.midlight
+                        Accessible.ignored: true
                     }
 
                     TableView {
                         id: empTable
+                        objectName: "empTable"
                         anchors.fill: parent
                         clip: true
                         alternatingRows: true
                         columnSpacing: 1
                         rowSpacing: 1
-                        resizableColumns: true
+                        resizableColumns: false
+                        flickableDirection: Flickable.VerticalFlick
                         boundsBehavior: Flickable.StopAtBounds
                         activeFocusOnTab: true
                         model: appController.employeeModel
@@ -376,22 +422,16 @@ Item {
                         Accessible.name: qsTr("Employee Staff Table")
 
                         columnWidthProvider: function(col) {
-                            const explicitW = empTable.explicitColumnWidth(col)
-                            if (explicitW >= 0) {
-                                return Math.max(60, explicitW)
-                            }
-                            const avail = Math.max(640, empTable.width - 4)
-                            if (col === 0) return 120
-                            if (col === 2) return 130
-                            if (col === 3) return 165
-                            if (col === 4) return 145
-                            return Math.max(180, avail - 120 - 130 - 165 - 145)
+                            return root.computeEmployeeColumnWidth(col)
                         }
 
-                        onWidthChanged: forceLayout()
+                        Component.onCompleted: Qt.callLater(root.syncEmployeeTableLayout)
+                        onWidthChanged: Qt.callLater(root.syncEmployeeTableLayout)
+                        onVisibleChanged: if (visible) Qt.callLater(root.syncEmployeeTableLayout)
+                        onRowsChanged: Qt.callLater(root.syncEmployeeTableLayout)
 
                         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-                        ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
+                        ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AlwaysOff }
 
                         delegate: TableViewDelegate {
                             id: cellDelegate
@@ -413,6 +453,7 @@ Item {
                             MouseArea {
                                 anchors.fill: parent
                                 acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                preventStealing: true
                                 onClicked: function(mouse) {
                                     empTable.forceActiveFocus()
                                     if (mouse.button === Qt.RightButton) {
@@ -497,6 +538,7 @@ Item {
         MenuItem {
             text: qsTr("Add Employee")
             icon.name: "list-add"
+            icon.color: highlighted || down ? palette.highlightedText : palette.text
             onTriggered: root.openEmployeeModal(false)
         }
 
@@ -504,6 +546,7 @@ Item {
             enabled: root.selectedCount === 1
             text: qsTr("Edit Employee")
             icon.name: "document-properties"
+            icon.color: highlighted || down ? palette.highlightedText : palette.text
             onTriggered: root.openEmployeeModal(true)
         }
 
@@ -513,6 +556,7 @@ Item {
                   ? qsTr("Remove Selected (%1)").arg(root.selectedCount)
                   : qsTr("Remove Employee")
             icon.name: "list-remove"
+            icon.color: highlighted || down ? palette.highlightedText : palette.text
             onTriggered: root.requestRemoveSelected()
         }
 
@@ -522,6 +566,7 @@ Item {
             enabled: appController.employeeModel.count > 0
             text: qsTr("Select All")
             icon.name: "edit-select-all"
+            icon.color: highlighted || down ? palette.highlightedText : palette.text
             onTriggered: appController.employeeModel.selectAll()
         }
 
@@ -539,6 +584,7 @@ Item {
                   ? qsTr("Copy Employee IDs (%1)").arg(root.selectedCount)
                   : qsTr("Copy Employee ID")
             icon.name: "edit-copy"
+            icon.color: highlighted || down ? palette.highlightedText : palette.text
             onTriggered: appController.copyToClipboard(appController.employeeModel.selectedUserIdsText())
         }
     }

@@ -12,6 +12,7 @@
 #include <QQuickWindow>
 #include <QUrl>
 #include <QVariant>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -344,7 +345,24 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
     controller.refreshDtr(QString(), QString(), QString(), 0, false);
     pump();
     window->grabWindow().save(out_path + QStringLiteral("/04_schedule.png"));
-    std::cout << "PASS: Schedule Time Data -> 5 daily rows, sort, and employee index verified\n";
+    if (auto* dtr_table = window->findChild<QObject*>(QStringLiteral("dtrTable"))) {
+        for (const int test_w : {1440, 1080}) {
+            window->resize(test_w, 700);
+            pump();
+            pump();
+            const qreal tw = dtr_table->property("width").toReal();
+            const qreal cw = dtr_table->property("contentWidth").toReal();
+            if (std::abs(cw - tw) > 2.0) {
+                std::cerr << "VERIFY FAIL: dtrTable width mismatch at window width " << test_w
+                          << " (width=" << tw << ", contentWidth=" << cw << ")\n";
+                return 1;
+            }
+            if (test_w == 1440) {
+                window->grabWindow().save(out_path + QStringLiteral("/15_schedule_wide.png"));
+            }
+        }
+    }
+    std::cout << "PASS: Schedule Time Data -> 5 daily rows, sort, employee index, and auto-fit columns verified\n";
 
     // Navigate to Export and verify CSV + XLSX generation
     window->setProperty("currentScreen", QStringLiteral("export"));
@@ -438,6 +456,43 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
         return fail("Saving newly created user.dat failed");
     }
     std::cout << "PASS: Create New user.dat from template + save verified (72 bytes)\n";
+
+    // Verify scrolling + responsive width auto-adjustment across narrow (800px), default (1080px), and wide (1440px)
+    for (int i = 2; i <= 30; ++i) {
+        controller.addEmployee(
+            i,
+            QString::number(100 + i),
+            QStringLiteral("Scroll Check Staff %1").arg(i),
+            0,
+            QString(),
+            QString(),
+            1);
+    }
+    pump();
+    if (auto* emp_table = window->findChild<QObject*>(QStringLiteral("empTable"))) {
+        emp_table->setProperty("contentY", 220.0);
+        pump();
+        window->grabWindow().save(out_path + QStringLiteral("/12_employees_scrolled.png"));
+
+        for (const int test_w : {800, 1440, 1080}) {
+            window->resize(test_w, 700);
+            pump();
+            pump();
+            const qreal tw = emp_table->property("width").toReal();
+            const qreal cw = emp_table->property("contentWidth").toReal();
+            if (tw > static_cast<qreal>(test_w) || std::abs(cw - tw) > 2.0) {
+                std::cerr << "VERIFY FAIL: empTable width mismatch at window width " << test_w
+                          << " (width=" << tw << ", contentWidth=" << cw << ")\n";
+                return 1;
+            }
+            if (test_w == 800) {
+                window->grabWindow().save(out_path + QStringLiteral("/13_employees_narrow.png"));
+            } else if (test_w == 1440) {
+                window->grabWindow().save(out_path + QStringLiteral("/14_employees_wide.png"));
+            }
+        }
+        std::cout << "PASS: Employee Staff Data scrolled + responsive column auto-fit (800/1080/1440px) verified\n";
+    }
 
     // Verify Empty & Error states
     controller.clearSession();

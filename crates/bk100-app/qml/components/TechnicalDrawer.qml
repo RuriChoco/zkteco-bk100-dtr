@@ -37,7 +37,7 @@ Frame {
                     font.pointSize: TypeScale.caption
                 }
                 TabButton {
-                    text: qsTr("Drive & Files")
+                    text: qsTr("Drive and Files")
                     font.pointSize: TypeScale.caption
                 }
             }

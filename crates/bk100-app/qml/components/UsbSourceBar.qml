@@ -9,7 +9,6 @@ ColumnLayout {
     property string screenTitle: qsTr("Home")
     property bool showBackButton: false
     property string folderDisplay: ""
-    property string summaryText: ""
 
     signal backRequested()
     signal selectUsbRequested()
@@ -36,6 +35,7 @@ ColumnLayout {
                 visible: root.showBackButton
                 text: qsTr("Home")
                 icon.name: "go-home"
+                icon.color: palette.buttonText
                 font.pointSize: TypeScale.body
                 Layout.minimumWidth: implicitWidth
                 onClicked: root.backRequested()
@@ -60,18 +60,13 @@ ColumnLayout {
                 font.pointSize: TypeScale.body
                 elide: Text.ElideMiddle
                 Layout.fillWidth: true
-            }
-
-            Label {
-                visible: root.folderDisplay.length > 0 && root.summaryText.length > 0
-                text: root.summaryText
-                font.pointSize: TypeScale.caption
-                color: barPane.palette.placeholderText
+                Layout.minimumWidth: 80
             }
 
             ToolButton {
                 text: qsTr("Select USB Drive...")
                 icon.name: appController.usbIconName
+                icon.color: palette.buttonText
                 font.pointSize: TypeScale.body
                 Layout.minimumWidth: implicitWidth
                 onClicked: root.selectUsbRequested()
@@ -80,6 +75,7 @@ ColumnLayout {
             ToolButton {
                 text: qsTr("Refresh")
                 icon.name: "view-refresh"
+                icon.color: palette.buttonText
                 font.pointSize: TypeScale.body
                 Layout.minimumWidth: implicitWidth
                 onClicked: root.refreshRequested()

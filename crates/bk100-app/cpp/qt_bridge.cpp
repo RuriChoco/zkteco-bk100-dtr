@@ -350,9 +350,10 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
             window->resize(test_w, 700);
             pump();
             pump();
+            pump();
             const qreal tw = dtr_table->property("width").toReal();
             const qreal cw = dtr_table->property("contentWidth").toReal();
-            if (std::abs(cw - tw) > 2.0) {
+            if (tw > static_cast<qreal>(test_w) || std::abs(cw - tw) > 2.0) {
                 std::cerr << "VERIFY FAIL: dtrTable width mismatch at window width " << test_w
                           << " (width=" << tw << ", contentWidth=" << cw << ")\n";
                 return 1;
@@ -476,6 +477,7 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
 
         for (const int test_w : {800, 1440, 1080}) {
             window->resize(test_w, 700);
+            pump();
             pump();
             pump();
             const qreal tw = emp_table->property("width").toReal();

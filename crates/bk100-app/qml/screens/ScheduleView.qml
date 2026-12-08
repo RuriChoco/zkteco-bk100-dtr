@@ -117,13 +117,18 @@ Item {
             spacing: 8
 
             GridLayout {
+                id: filterBarGrid
+                readonly property bool compact:
+                    (leftFilterRow.implicitWidth + rightFilterRow.implicitWidth + 44) > root.width
+
                 Layout.fillWidth: true
-                columns: root.width < 920 ? 1 : 2
+                columns: compact ? 1 : 2
                 columnSpacing: 8
                 rowSpacing: 8
 
                 RowLayout {
-                    Layout.fillWidth: root.width < 920
+                    id: leftFilterRow
+                    Layout.fillWidth: filterBarGrid.compact
                     spacing: 8
 
                     Button {
@@ -148,6 +153,7 @@ Item {
                 }
 
                 RowLayout {
+                    id: rightFilterRow
                     Layout.fillWidth: true
                     spacing: 8
 

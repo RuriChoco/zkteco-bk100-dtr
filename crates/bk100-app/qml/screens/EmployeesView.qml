@@ -229,15 +229,21 @@ Item {
         spacing: 12
         visible: appController.viewState === "loaded"
 
-        // Responsive action strip: single row at >= 1020px, two rows on narrower windows
+        // Responsive action strip: automatically wraps to two rows whenever buttons exceed window width
+        // (adapts across Fusion, Windows FluentWinUI3, and OS Large Fonts without hardcoded pixel thresholds)
         GridLayout {
+            id: actionBarGrid
+            readonly property bool compact:
+                (leftActionsRow.implicitWidth + rightActionsRow.implicitWidth + 44) > root.width
+
             Layout.fillWidth: true
-            columns: root.width < 1020 ? 1 : 2
+            columns: compact ? 1 : 2
             columnSpacing: 8
             rowSpacing: 8
 
             RowLayout {
-                Layout.fillWidth: root.width < 1020
+                id: leftActionsRow
+                Layout.fillWidth: actionBarGrid.compact
                 spacing: 8
 
                 Button {
@@ -285,6 +291,7 @@ Item {
             }
 
             RowLayout {
+                id: rightActionsRow
                 Layout.fillWidth: true
                 spacing: 8
 

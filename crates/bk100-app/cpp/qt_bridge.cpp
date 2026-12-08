@@ -18,6 +18,7 @@
 #include <iostream>
 
 extern int qInitResources_bk100_qml();
+extern int qInitResources_bk100_icon();
 
 namespace bk100 {
 
@@ -30,6 +31,11 @@ char* app_argv[] = {app_arg0, nullptr};
 void configure_app_metadata() {
     QApplication::setApplicationName(QStringLiteral("ZKTeco BK100Pro for DPWH R-IX"));
     QApplication::setOrganizationName(QStringLiteral("DPWH-RIX"));
+    QGuiApplication::setDesktopFileName(QStringLiteral("ph.gov.dpwh.rix.bk100dtr"));
+}
+
+QIcon load_embedded_app_icon() {
+    return QIcon(QStringLiteral(":/bk100/icons/appico-256.png"));
 }
 
 void configure_quick_style() {
@@ -58,8 +64,11 @@ void ensure_icon_theme() {
 
 std::int32_t run_qt_app(rust::Str initial_folder) {
     qInitResources_bk100_qml();
+    qInitResources_bk100_icon();
     configure_app_metadata();
     QApplication app(launch_args_argc, app_argv);
+    const QIcon app_icon = load_embedded_app_icon();
+    QApplication::setWindowIcon(app_icon);
     configure_quick_style();
     ensure_icon_theme();
 
@@ -88,6 +97,9 @@ std::int32_t run_qt_app(rust::Str initial_folder) {
         std::cerr << "Failed to load QML root Main.qml\n";
         return 1;
     }
+    if (auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first())) {
+        window->setIcon(app_icon);
+    }
     // Re-apply palette after ApplicationWindow exists so Qt Fusion inherits BrightText/ButtonText
     // instead of KDE platform theme defaults on first launch.
     controller.reapplyTheme();
@@ -96,12 +108,15 @@ std::int32_t run_qt_app(rust::Str initial_folder) {
 
 std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
     qInitResources_bk100_qml();
+    qInitResources_bk100_icon();
     // Software rasterizer guarantees reliable offscreen grabWindow() screenshots in headless CI.
     if (qgetenv("QT_QPA_PLATFORM") == "offscreen") {
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
     }
     configure_app_metadata();
     QApplication app(launch_args_argc, app_argv);
+    const QIcon app_icon = load_embedded_app_icon();
+    QApplication::setWindowIcon(app_icon);
     configure_quick_style();
     ensure_icon_theme();
 
@@ -137,6 +152,11 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
         std::cerr << "VERIFY FAIL: Root object is not a QQuickWindow\n";
         return 1;
     }
+    if (app_icon.isNull()) {
+        std::cerr << "VERIFY FAIL: Embedded application icon failed to load\n";
+        return 1;
+    }
+    window->setIcon(app_icon);
 
     auto fail = [](const char* msg) -> std::int32_t {
         std::cerr << "VERIFY FAIL: " << msg << "\n";

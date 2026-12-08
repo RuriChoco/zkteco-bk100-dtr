@@ -13,6 +13,8 @@ fn main() {
     println!("cargo:rerun-if-changed=qml/qml.qrc");
     println!("cargo:rerun-if-changed=qml/qtquickcontrols2.conf");
     println!("cargo:rerun-if-changed=qml/Bk100/Theme/qmldir");
+    println!("cargo:rerun-if-changed=../../assets/appico-256.png");
+    println!("cargo:rerun-if-changed=../../assets/appico.ico");
     emit_qml_rerun_watches(Path::new("qml"));
     println!("cargo:rerun-if-env-changed=QT6_DIR");
     println!("cargo:rerun-if-env-changed=QT_ROOT_DIR");
@@ -27,6 +29,7 @@ fn main() {
     let moc_models = out_dir.join("moc_models.cpp");
     let moc_controller = out_dir.join("moc_app_controller.cpp");
     let qrc_cpp = out_dir.join("qrc_bk100_qml.cpp");
+    let icon_qrc_cpp = out_dir.join("qrc_bk100_icon.cpp");
 
     run_moc(&moc, &qt_cfg.include_paths, Path::new("cpp/models.h"), &moc_models);
     run_moc(
@@ -35,7 +38,8 @@ fn main() {
         Path::new("cpp/app_controller.h"),
         &moc_controller,
     );
-    run_rcc(&rcc, Path::new("qml/qml.qrc"), &qrc_cpp);
+    run_rcc(&rcc, "bk100_qml", Path::new("qml/qml.qrc"), &qrc_cpp);
+    compile_embedded_app_icon(&rcc, &out_dir, &icon_qrc_cpp);
 
     let mut build = cxx_build::bridge("src/bridge.rs");
     build
@@ -45,6 +49,7 @@ fn main() {
         .file(&moc_models)
         .file(&moc_controller)
         .file(&qrc_cpp)
+        .file(&icon_qrc_cpp)
         .include("cpp")
         .std("c++20");
 
@@ -70,6 +75,10 @@ fn main() {
     // Compile the C++ static archive before emitting Qt6 link flags so ld resolves symbols left-to-right.
     build.compile("bk100_qt_bridge");
     emit_qt6_link_flags(qt_cfg);
+
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        embed_windows_exe_icon(&out_dir);
+    }
 }
 
 fn emit_qml_rerun_watches(dir: &Path) {
@@ -272,9 +281,9 @@ fn run_moc(moc: &Path, include_paths: &[PathBuf], header: &Path, output: &Path) 
     );
 }
 
-fn run_rcc(rcc: &Path, qrc: &Path, output: &Path) {
+fn run_rcc(rcc: &Path, name: &str, qrc: &Path, output: &Path) {
     let status = Command::new(rcc)
-        .args(["--name", "bk100_qml"])
+        .args(["--name", name])
         .arg(qrc)
         .arg("-o")
         .arg(output)
@@ -285,6 +294,63 @@ fn run_rcc(rcc: &Path, qrc: &Path, output: &Path) {
         "rcc failed on {} with status {status}",
         qrc.display()
     );
+}
+
+fn compile_embedded_app_icon(rcc: &Path, out_dir: &Path, output: &Path) {
+    let icon_src = Path::new("../../assets/appico-256.png");
+    let staged_png = out_dir.join("appico-256.png");
+    std::fs::copy(icon_src, &staged_png).unwrap_or_else(|e| {
+        panic!(
+            "Failed to stage app icon {} -> {}: {e}",
+            icon_src.display(),
+            staged_png.display()
+        )
+    });
+    let icon_qrc = out_dir.join("bk100_icon.qrc");
+    let qrc_xml = "<RCC>\n    <qresource prefix=\"/bk100/icons\">\n        <file>appico-256.png</file>\n    </qresource>\n</RCC>\n";
+    std::fs::write(&icon_qrc, qrc_xml).expect("Failed to write generated bk100_icon.qrc");
+    run_rcc(rcc, "bk100_icon", &icon_qrc, output);
+}
+
+fn embed_windows_exe_icon(out_dir: &Path) {
+    let ico_src = Path::new("../../assets/appico.ico");
+    let staged_ico = out_dir.join("appico.ico");
+    std::fs::copy(ico_src, &staged_ico).unwrap_or_else(|e| {
+        panic!(
+            "Failed to stage Windows icon {} -> {}: {e}",
+            ico_src.display(),
+            staged_ico.display()
+        )
+    });
+    let rc_path = out_dir.join("bk100_app.rc");
+    std::fs::write(&rc_path, "1 ICON \"appico.ico\"\n").expect("Failed to write bk100_app.rc");
+
+    let is_msvc = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+    if is_msvc {
+        let res_path = out_dir.join("bk100_app.res");
+        let status = Command::new("rc.exe")
+            .current_dir(out_dir)
+            .args(["/nologo", "/fo"])
+            .arg(&res_path)
+            .arg(&rc_path)
+            .status()
+            .expect("Failed to run rc.exe to embed Windows application icon");
+        assert!(status.success(), "rc.exe failed with status {status}");
+        println!("cargo:rustc-link-arg-bins={}", res_path.display());
+    } else {
+        let obj_path = out_dir.join("bk100_app_res.o");
+        let status = Command::new("windres")
+            .current_dir(out_dir)
+            .arg(&rc_path)
+            .arg("-O")
+            .arg("coff")
+            .arg("-o")
+            .arg(&obj_path)
+            .status()
+            .expect("Failed to run windres to embed Windows application icon");
+        assert!(status.success(), "windres failed with status {status}");
+        println!("cargo:rustc-link-arg-bins={}", obj_path.display());
+    }
 }
 
 fn emit_qt6_link_flags(cfg: QtLinkConfig) {

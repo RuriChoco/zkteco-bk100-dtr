@@ -10,16 +10,21 @@ import os
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
 import time
+import urllib.request
 import zipfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 APP_BIN_BASE = "bk100-app"
 PACKAGE_PREFIX = "bk100-dtr"
+DESKTOP_APP_ID = "ph.gov.dpwh.rix.bk100dtr"
+LINUXDEPLOY_URL = "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage"
+LINUXDEPLOY_QT_URL = "https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage"
 
 
 def utc_now() -> str:
@@ -401,12 +406,24 @@ def cmd_package(args: argparse.Namespace) -> int:
     shutil.copy2(bin_file, staged_bin)
     log("COPY", f"{bin_file} -> {staged_bin}")
 
-    for extra_rel in ("README.md", "LICENSE", "fixtures/user_dat_template.json"):
+    for extra_rel in ("README.md", "MANUAL.md", "LICENSE", "fixtures/user_dat_template.json"):
         src = REPO_ROOT / extra_rel
         if src.is_file():
             dst = stage_dir / Path(extra_rel).name
             shutil.copy2(src, dst)
             log("COPY", f"{src} -> {dst}")
+
+    if args.platform == "linux":
+        for extra_rel in (
+            f"assets/linux/{DESKTOP_APP_ID}.desktop",
+            "assets/appico-256.png",
+        ):
+            src = REPO_ROOT / extra_rel
+            if src.is_file():
+                dst_name = f"{DESKTOP_APP_ID}.png" if extra_rel.endswith(".png") else Path(extra_rel).name
+                dst = stage_dir / dst_name
+                shutil.copy2(src, dst)
+                log("COPY", f"{src} -> {dst}")
 
     if args.platform == "windows":
         windeployqt = find_qt_tool("windeployqt")
@@ -458,6 +475,214 @@ def cmd_package(args: argparse.Namespace) -> int:
                     "| File | Size | SHA-256 |",
                     "| :--- | :--- | :--- |",
                     f"| `{archive_path.name}` | {format_size(archive_path.stat().st_size)} | `{sha256_file(archive_path)}` |",
+                ]
+            ),
+        )
+    return 0
+
+
+def ensure_appimage_tool(name: str, url: str, tools_dir: Path, allow_download: bool) -> Path | None:
+    for candidate_name in (name, f"{name}-x86_64.AppImage"):
+        found = shutil.which(candidate_name)
+        if found:
+            return Path(found)
+
+    local_path = tools_dir / f"{name}-x86_64.AppImage"
+    if local_path.is_file():
+        local_path.chmod(local_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        return local_path
+
+    if not allow_download:
+        return None
+
+    tools_dir.mkdir(parents=True, exist_ok=True)
+    tmp_path = local_path.with_suffix(".download")
+    log("FETCH", f"Downloading {url} -> {local_path}")
+    urllib.request.urlretrieve(url, tmp_path)
+    tmp_path.replace(local_path)
+    local_path.chmod(local_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    log("OK", f"Downloaded {local_path.name} ({format_size(local_path.stat().st_size)})")
+    return local_path
+
+
+def cmd_appimage(args: argparse.Namespace) -> int:
+    banner(f"Build Linux AppImage ({args.profile})")
+
+    if os.name == "nt":
+        log("ERROR", "AppImage packaging is only supported on Linux.")
+        return 1
+
+    bin_file = binary_path(args.profile)
+    if not bin_file.is_file():
+        log("ERROR", f"Binary not found at {bin_file}. Run 'build' first.")
+        return 1
+
+    qmake = find_qmake()
+    if not qmake:
+        log("ERROR", "qmake6 / qmake not found; cannot deploy Qt 6 libraries into AppImage.")
+        return 1
+
+    tools_dir = Path(args.tools_dir).resolve()
+    linuxdeploy = ensure_appimage_tool("linuxdeploy", LINUXDEPLOY_URL, tools_dir, args.download_tools)
+    linuxdeploy_qt = ensure_appimage_tool(
+        "linuxdeploy-plugin-qt", LINUXDEPLOY_QT_URL, tools_dir, args.download_tools
+    )
+    if not linuxdeploy or not linuxdeploy_qt:
+        log(
+            "ERROR",
+            "Missing linuxdeploy or linuxdeploy-plugin-qt. Install them in PATH or re-run with --download-tools.",
+        )
+        return 1
+
+    appdir = Path(args.appdir).resolve()
+    release_dir = Path(args.release_dir).resolve()
+    if appdir.exists():
+        shutil.rmtree(appdir)
+    release_dir.mkdir(parents=True, exist_ok=True)
+
+    usr_bin = appdir / "usr" / "bin"
+    usr_apps = appdir / "usr" / "share" / "applications"
+    usr_icons = appdir / "usr" / "share" / "icons" / "hicolor" / "256x256" / "apps"
+    usr_doc = appdir / "usr" / "share" / "doc" / PACKAGE_PREFIX
+    for d in (usr_bin, usr_apps, usr_icons, usr_doc):
+        d.mkdir(parents=True, exist_ok=True)
+
+    staged_bin = usr_bin / APP_BIN_BASE
+    shutil.copy2(bin_file, staged_bin)
+    staged_bin.chmod(staged_bin.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+    desktop_src = REPO_ROOT / "assets" / "linux" / f"{DESKTOP_APP_ID}.desktop"
+    icon_src = REPO_ROOT / "assets" / "appico-256.png"
+    staged_desktop = usr_apps / f"{DESKTOP_APP_ID}.desktop"
+    staged_icon = usr_icons / f"{DESKTOP_APP_ID}.png"
+    shutil.copy2(desktop_src, staged_desktop)
+    shutil.copy2(icon_src, staged_icon)
+
+    for extra_rel in ("README.md", "MANUAL.md", "LICENSE", "fixtures/user_dat_template.json"):
+        src = REPO_ROOT / extra_rel
+        if src.is_file():
+            shutil.copy2(src, usr_doc / Path(extra_rel).name)
+
+    version_tag = args.version or parse_workspace_version()
+    out_appimage = release_dir / f"{PACKAGE_PREFIX}-{version_tag}-linux-x86_64.AppImage"
+    qml_dir = REPO_ROOT / "crates" / "bk100-app" / "qml"
+
+    # Select only existing portable Qt 6 plugins (avoid dragging distro-specific KDE/KF6 or kimg_* plugins into AppImage).
+    qt_plugins_root = Path(capture_cmd([qmake, "-query", "QT_INSTALL_PLUGINS"]) or "")
+    desired_platform_plugins = [
+        "libqwayland.so",
+        "libqwayland-generic.so",
+        "libqwayland-egl.so",
+        "libqoffscreen.so",
+    ]
+    extra_platform_plugins = [
+        p
+        for p in desired_platform_plugins
+        if qt_plugins_root.is_dir() and (qt_plugins_root / "platforms" / p).is_file()
+    ]
+    desired_plugins = [
+        "wayland-shell-integration",
+        "wayland-decoration-client",
+        "wayland-graphics-integration-client",
+        "xcbglintegrations",
+        "iconengines/libqsvgicon.so",
+        "imageformats/libqsvg.so",
+        "imageformats/libqico.so",
+        "platformthemes/libqxdgdesktopportal.so",
+    ]
+    extra_plugins = [
+        p for p in desired_plugins if qt_plugins_root.is_dir() and (qt_plugins_root / p).exists()
+    ]
+
+    # Put both linuxdeploy and linuxdeploy-plugin-qt directories on PATH so linuxdeploy discovers the Qt plugin.
+    plugin_dirs = [str(linuxdeploy_qt.parent), str(linuxdeploy.parent), os.environ.get("PATH", "")]
+    env = {
+        "APPIMAGE_EXTRACT_AND_RUN": "1",
+        "ARCH": "x86_64",
+        "NO_STRIP": "1",
+        "QMAKE": qmake,
+        "QML_SOURCES_PATHS": str(qml_dir),
+        "QML_MODULES_PATHS": str(qml_dir),
+        "EXTRA_PLATFORM_PLUGINS": ";".join(extra_platform_plugins),
+        "EXTRA_QT_PLUGINS": ";".join(extra_plugins),
+        "LDAI_OUTPUT": str(out_appimage),
+        "PATH": os.pathsep.join(d for d in plugin_dirs if d),
+    }
+
+    qt_dir = find_qt_dir()
+    if qt_dir:
+        qt_lib = qt_dir / "lib"
+        if qt_lib.is_dir():
+            existing_ld = os.environ.get("LD_LIBRARY_PATH", "")
+            env["LD_LIBRARY_PATH"] = f"{qt_lib}:{existing_ld}" if existing_ld else str(qt_lib)
+
+    # Step 1: Populate AppDir structure, desktop file, icon, and core binary dependencies.
+    run_cmd(
+        [
+            str(linuxdeploy),
+            "--appdir",
+            str(appdir),
+            "--executable",
+            str(staged_bin),
+            "--desktop-file",
+            str(staged_desktop),
+            "--icon-file",
+            str(staged_icon),
+        ],
+        env=env,
+    )
+
+    # Step 2: Deploy Qt 6 libraries, plugins, and QML modules directly so optional distro plugins
+    # (such as KDE kimg_* imageformats or unused SQL/PDF drivers) can be excluded cleanly.
+    run_cmd(
+        [
+            str(linuxdeploy_qt),
+            "--appdir",
+            str(appdir),
+            "--exclude-library=*kimg_*",
+            "--exclude-library=*libqpdf*",
+            "--exclude-library=*libqsql*",
+            "--exclude-library=*libheif*",
+            "--exclude-library=*libfbclient*",
+            "--exclude-library=*libpq*",
+            "--exclude-library=*libmysql*",
+            "--exclude-library=*libodbc*",
+        ],
+        env=env,
+    )
+
+    # Step 3: Pack AppDir into the final portable x86_64 AppImage.
+    run_cmd(
+        [
+            str(linuxdeploy),
+            "--appdir",
+            str(appdir),
+            "--output",
+            "appimage",
+        ],
+        env=env,
+    )
+
+    if not out_appimage.is_file():
+        log("ERROR", f"Expected AppImage not created at {out_appimage}")
+        return 1
+
+    out_appimage.chmod(out_appimage.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    log(
+        "OK",
+        f"Created Linux AppImage: {out_appimage} ({format_size(out_appimage.stat().st_size)}, sha256={sha256_file(out_appimage)[:16]}...)",
+    )
+
+    if args.step_summary:
+        append_step_summary(
+            args.step_summary,
+            "\n".join(
+                [
+                    "### Linux AppImage Artifact",
+                    "",
+                    "| File | Size | SHA-256 |",
+                    "| :--- | :--- | :--- |",
+                    f"| `{out_appimage.name}` | {format_size(out_appimage.stat().st_size)} | `{sha256_file(out_appimage)}` |",
                 ]
             ),
         )
@@ -587,6 +812,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_pkg.add_argument("--release-dir", default="target/release-assets")
     p_pkg.add_argument("--step-summary", default=None)
     p_pkg.set_defaults(func=cmd_package)
+
+    p_appimg = sub.add_parser("appimage", help="Build a portable Linux x86_64 AppImage with Qt 6 bundled.")
+    p_appimg.add_argument("--profile", choices=("debug", "release"), default="release")
+    p_appimg.add_argument("--version", default="")
+    p_appimg.add_argument("--appdir", default="target/AppDir")
+    p_appimg.add_argument("--release-dir", default="target/release-assets")
+    p_appimg.add_argument("--tools-dir", default="target/tools")
+    p_appimg.add_argument("--download-tools", action="store_true", help="Download linuxdeploy and Qt plugin if missing.")
+    p_appimg.add_argument("--step-summary", default=None)
+    p_appimg.set_defaults(func=cmd_appimage)
 
     p_sum = sub.add_parser("checksums", help="Generate SHA256SUMS.txt for release assets.")
     p_sum.add_argument("--release-dir", required=True)

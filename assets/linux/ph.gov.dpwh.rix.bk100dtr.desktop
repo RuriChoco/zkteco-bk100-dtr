@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ZKTeco BK100Pro for DPWH R-IX
+GenericName=Biometric DTR Utility
+Comment=Manage ZKTeco BK100 Pro employee rosters, attendance logs, and DPWH DTR exports over USB
+Exec=bk100-app %f
+Icon=ph.gov.dpwh.rix.bk100dtr
+Terminal=false
+Categories=Office;
+StartupWMClass=bk100-app

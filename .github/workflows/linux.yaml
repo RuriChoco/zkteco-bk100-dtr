@@ -138,6 +138,17 @@ jobs:
             --release-dir "${{ runner.temp }}/release" \
             --step-summary "$GITHUB_STEP_SUMMARY"
 
+      - name: Build portable Linux AppImage
+        run: |
+          python3 scripts/build.py appimage \
+            --profile "${{ inputs.profile || 'release' }}" \
+            --version "${{ inputs.version_label || format('manual-{0}', github.run_number) }}" \
+            --appdir "${{ runner.temp }}/AppDir" \
+            --release-dir "${{ runner.temp }}/release" \
+            --tools-dir "${{ runner.temp }}/tools" \
+            --download-tools \
+            --step-summary "$GITHUB_STEP_SUMMARY"
+
       - name: Upload Linux release artifact
         uses: actions/upload-artifact@v4
         with:

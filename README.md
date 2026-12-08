@@ -66,6 +66,9 @@ python3 scripts/build.py verify-ui --profile release
 
 # Package a distributable archive (linux or windows)
 python3 scripts/build.py package --platform linux --profile release
+
+# Build a portable Linux x86_64 AppImage with Qt 6 and the embedded app icon
+python3 scripts/build.py appimage --profile release --download-tools
 ```
 
 > [!TIP]
@@ -95,6 +98,8 @@ The application icon assets live in `assets/`:
 | :--- | :--- |
 | `assets/APPICOPIX.pixil` | Editable Pixilart project source file (preserves layers and pixel grid). |
 | `assets/appico.png` | Standard PNG export (`200 x 200`). |
+| `assets/appico-256.png` | Freedesktop / AppImage / Qt embedded RGBA PNG icon (`256 x 256`). |
+| `assets/appico.ico` | Multi-resolution Windows executable icon (`16` to `256` px, embedded into `bk100-app.exe`). |
 | `assets/appico-hd.png` | High-resolution PNG export (`1000 x 1000`, crisp pixel scaling). |
 | `assets/appico_layer.zip` | Archived individual PNG layers exported from Pixilart. |
 

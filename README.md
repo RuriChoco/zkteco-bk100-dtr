@@ -12,6 +12,9 @@
 
 Built for DPWH R-IX District Engineer Office (DEO) Pagadian City, this desktop app replaces manual keypad entry on ZKTeco BK100 Pro units with a native Linux and Windows interface for editing employee rosters, reviewing attendance logs, and generating DPWH-formatted DTR workbooks without proprietary SDKs or telemetry.
 
+> [!NOTE]
+> **Looking for the step-by-step office guide?** Read the [User Manual (MANUAL.md)](MANUAL.md) with screenshots and guides in **English, Filipino, Bisaya, and Chavacano**.
+
 ## Features
 
 | Area | What you can do |

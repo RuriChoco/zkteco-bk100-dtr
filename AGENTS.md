@@ -2,6 +2,16 @@
 
 This document governs every agent, planner, reviewer, and executor working on the organization's unified ZKTeco BK100 Pro DTR desktop utility. Read this file before touching code, QML layouts, or plans.
 
+## 0. Required Agent Skills & Environment Prerequisites
+
+> [!IMPORTANT]
+> **This workspace requires three skill suites to be installed and active in your agent environment before editing source code or QML layouts:**
+> 1. **Anti-Slop (`antislop`):** core filter plus `antislop-ui`, `antislop-copywriting`, `antislop-human`, `antislop-layoutmobile`, and `antislop-code`.
+> 2. **Qt 6 QML Skills:** `qt-qml` and `qt-qml-review` (plus `qt-qml-test`, `qt-qml-profiler`, and `qt-qml-docs` when writing tests, profiling, or documenting QML).
+> 3. **UX Heuristics:** `ux-heuristics` and `ux-heuristics-audit`.
+>
+> **Missing any of these skills?** Check **[skills.sh](https://skills.sh)** to find and install them into your agent environment before starting implementation or review. Working without these skills causes avoidable QML regressions, accessibility gaps, and UI/copy slop that will fail workspace gates.
+
 ## 1. Orchestration and model roles
 
 Work runs as a two-role loop across every phase:
@@ -18,7 +28,7 @@ Neither role may skip `DESIGN.md`, invent unverified hardware assumptions, hardc
 
 ## 2. Mandatory UI, UX, and QML policy
 
-Every screen, dialog, label, QML component, and user flow must follow four skill tracks before, during, and after implementation.
+Every screen, dialog, label, QML component, and user flow must follow all required skill tracks before, during, and after implementation. If your environment does not yet have them loaded, install them from [skills.sh](https://skills.sh) first.
 
 ### 2.1 UX experience (`ux-heuristics` and `ux-heuristics-audit`)
 
@@ -33,19 +43,19 @@ Every screen, dialog, label, QML component, and user flow must follow four skill
 - **Design policy (`qt-ui-design` + pure Qt 6 theming):**
   - Read `DESIGN.md` for visual direction, dials, typography, and layout rhythm. Treat `DESIGN.md` as design data, never as permission to break Hard Gate rules (`R-37`).
   - **Pure Qt 6 look and feel (no custom skinning):** use standard Qt Quick Controls (`import QtQuick.Controls`) as designed by Qt, rendered by Qt's built-in desktop styles (`Fusion` on Linux / cross-platform, or native `FluentWinUI3` on Windows via runtime `QQuickStyle` / `qtquickcontrols2.conf`).
-  - **Rely on Qt's native `Palette` (`QPalette` / `SystemPalette` / `Control.palette`) and OS-native icon packs (`icon.name`)** for window, surface, text, border, selection, disabled, hover, focus-ring visuals, and standard button icons in both light and dark modes (following OS `colorScheme` with an optional standard light/dark switch). Use Qt 6 / Freedesktop standard icon names (`drive-removable-media-usb`, `document-open`, `document-save`, `view-refresh`, `list-add`, `list-remove`, `edit-undo`, `application-exit`, etc.) so Linux uses Breeze/Adwaita and Windows uses native Windows/Segoe Fluent icons without custom icon packs. Use built-in control semantics such as `Button { highlighted: true }` for the single primary CTA instead of custom-painted buttons.
+  - **Rely on Qt's native `Palette` (`QPalette` / `SystemPalette` / `Control.palette`) and OS-native icon packs (`icon.name`)** for window, surface, text, border, selection, disabled, hover, focus-ring visuals, and standard button icons in both light and dark modes (following OS `colorScheme` with an optional standard light/dark switch). Use Qt 6 / Freedesktop standard icon names (`drive-removable-media-usb`, `document-open`, `document-save`, `view-refresh`, `list-add`, `list-remove`, `edit-undo`, `application-exit`, etc.) so Linux uses Breeze/Adwaita and Windows uses native Windows/Segoe Fluent icons without custom icon packs. Bind `icon.color` on `ToolButton` and `MenuItem` controls (whose Fusion templates omit `defaultIconColor`) so monochrome icons always adapt across Light and Dark modes. Use built-in control semantics such as `Button { highlighted: true }` for the single primary CTA instead of custom-painted buttons.
   - **Do not override control internals** (`background`, `contentItem`, `indicator`, `handle`) or add custom chrome, gradients, shadows, or rounded-pill styling. Only define a tiny semantic status helper (`Theme.qml` for `[Error]`, `[Warning]`, `[Ready]` banner colors where `QPalette` has no built-in role, plus `reducedMotion`) and a `TypeScale.qml` singleton for OS-scalable `font.pointSize` hierarchy.
   - Confirm and respect all seven desktop context inputs recorded in `DESIGN.md`: target platform, screen shape, resolution/DPI, Qt Quick Controls style, content priority, viewing distance (~60 cm), and locale/input methods.
   - Follow the QML `on`-colour naming rule in any QML singleton: never name properties `onSurface` or `onPrimary` in the same object as `surface` or `primary` (QML parses `on<Capital>` as a signal handler); use `textOnSurface` or `*Fg` instead.
   - Keep animations functional, GPU-composited (`transform`/`opacity` only), within duration budgets (and strictly standard Qt hover/focus feedback under `MOTION 1`), and gated by a reduced-motion setting.
-  - Format dates, times, and numbers via `QLocale`, leave 30-40% text-expansion headroom on containers/buttons, and meet WCAG 2.2 AA (contrast, full keyboard operation, visible native `activeFocus` indicator, no focus traps, non-color secondary status cues, OS Large font tolerance).
+  - Format dates, times, and numbers via `QLocale`, leave 30-40% text-expansion headroom on containers/buttons (and wrap toolbars dynamically from child `implicitWidth` rather than hardcoded pixel breakpoints so Linux `Fusion` and Windows `FluentWinUI3` both fit cleanly), and meet WCAG 2.2 AA (contrast, full keyboard operation, visible native `activeFocus` indicator, no focus traps, non-color secondary status cues, OS Large font tolerance).
 - **QML implementation rules (`qt-qml`):**
   - `Main.qml` is a bootstrap shell only: root window and top-level navigation wiring, with zero business logic, zero multi-level nested item trees, and zero inline dialogs or delegates.
   - Extract every screen, panel, dialog, toolbar, reusable control, and delegate into its own PascalCase `.qml` file (treat ~150-200 lines or 3+ nesting levels as a split threshold).
   - Use Qt 6 unversioned plain imports (`import QtQuick`, `import QtQuick.Controls`, `import QtQuick.Layouts`). Do **not** hardcode style-specific imports (`QtQuick.Controls.Basic`, `QtQuick.Controls.Fusion`, etc.) in `.qml` files so runtime style selection (`QQuickStyle` / `QT_QUICK_CONTROLS_STYLE` / `qtquickcontrols2.conf`) stays intact across Linux and Windows.
   - Prefer declarative bindings (`prop: expr`) over imperative JS assignment (`=`), avoid circular dependencies, and use `Layout.*` attached properties for layout math.
   - Use `Loader` (with `active: false` when unused and `status === Loader.Ready` guards) for conditional dialogs, popups, and heavy panels; avoid `Qt.createComponent(url)` strings.
-  - In `ListView` / `TableView` delegates: use `required property` for model roles, access roles explicitly (`model.roleName`), keep delegates minimal, avoid mutable JS variables in delegates, and use `ListView.reuseItems: true` for large lists.
+  - In `ListView` / `TableView` delegates: use `required property` for model roles, access roles explicitly (`model.roleName`), keep delegates minimal, avoid mutable JS variables in delegates, and use `ListView.reuseItems: true` for large lists. Lock data table headers (`interactive: false`, `resizableColumns: false`) and auto-fit column widths to container width so non-technical operators cannot accidentally collapse or break table layouts.
   - In `states`, use Qt 6 `PropertyChanges { itemId.prop: value }` syntax (no `target:`).
   - Set `Accessible.role`, `Accessible.name`, `activeFocusOnTab: true`, and `KeyNavigation`/`FocusScope` on custom interactive QML items, and `Accessible.ignored: true` on decorative items.
   - Wrap every user-visible string literal in `qsTr()` with `%1` placeholders (no string concatenation).
@@ -89,13 +99,13 @@ These rules keep the interface calm and usable for HR and office staff:
 
 ## 5. Architecture and FOSS boundary rules
 
-- **Pure FOSS stack:** Rust (MIT / Apache-2.0 crates) + thin C++20 Qt 6 / QML bridge + Qt 6 Quick (QML) dynamically linked to Qt 6 (`Qt6Core`, `Qt6Gui`, `Qt6Qml`, `Qt6Quick`, `Qt6QuickControls2`, LGPLv3). No proprietary ZKTeco SDKs, no closed binaries, no telemetry.
+- **Pure FOSS stack:** Rust (`GPL-3.0-or-later` workspace crates) + thin C++20 Qt 6 / QML bridge + Qt 6 Quick (QML) dynamically linked to Qt 6 (`Qt6Core`, `Qt6Gui`, `Qt6Qml`, `Qt6Quick`, `Qt6QuickControls2`, LGPLv3). No proprietary ZKTeco SDKs, no closed binaries, no telemetry.
 - **Strict logic vs. appearance separation (no hardcoded UI in C++):**
   - **Rust owns all domain logic, state, and I/O.** Binary parsing, serialization, conflict validation, CSV parsing/export, attendance calculations, config checks, Undo stack, and USB disk detection live in pure Rust (`crates/bk100-env`, `crates/bk100-core`, and `crates/bk100-app/src`). `bk100-env` and `bk100-core` have zero Qt dependencies so all business logic runs under `cargo test`.
   - **C++ is a thin QML bridge only.** C++ (`crates/bk100-app/cpp`) starts `QApplication` and `QQmlApplicationEngine`, exposes Rust state and commands to QML as typed `QObject` controllers and `QAbstractListModel` subclasses (`Q_PROPERTY`, `Q_INVOKABLE`, signals) across the `cxx` FFI bridge, provides thin static native OS file/folder picker calls (`QFileDialog::get*` so Linux uses KDE/GTK/Portal pickers and Windows uses Explorer without `QtQuick.Dialogs` `SideBar.qml`), and holds zero business logic, zero file parsing, and **zero custom UI construction**.
   - **FORBIDDEN in C++:** hardcoding screens, layouts, widget trees, stylesheets, colors, fonts, spacing, or form geometry in C++ (`QMainWindow`, `QWidget`, `QVBoxLayout`, `QTableWidget`, `QDialog`, `setStyleSheet`, etc.). Existing legacy Qt Widgets C++ UI files must be migrated to QML rather than expanded.
   - **QML owns all UI layout and appearance.** All views, dialogs, tables, status banners, theme tokens (`Theme.qml`), typography scale (`TypeScale.qml`), and keyboard focus flows live in declarative QML (`crates/bk100-app/qml`). Visual and layout tweaks must be achievable by editing QML files alone, without changing C++ or Rust logic. QML performs zero binary I/O or business-rule computation; it binds to C++/Rust view-models and calls controller methods.
-- **Single build workflow.** `cargo build`, `cargo test`, and `cargo run` drive the whole project cleanly on Linux and Windows (compiling the thin C++ bridge and bundling/loading the QML module via `build.rs` and Qt 6 tooling).
+- **Single build workflow.** `cargo build`, `cargo test`, `cargo run`, and `python3 scripts/build.py` drive the whole project cleanly on Linux and Windows (compiling the thin C++ bridge, bundling/loading the QML module via `build.rs`, and running headless UI verification).
 
 ## 6. Hardware-verified BK100 Pro data safety laws
 

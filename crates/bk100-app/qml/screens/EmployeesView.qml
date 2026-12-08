@@ -95,6 +95,28 @@ Item {
         }
     }
 
+    function exportEmployeesCsv() {
+        const path = appController.pickSaveFile(
+            qsTr("Export Employees to CSV"),
+            "bk100_employees.csv",
+            qsTr("CSV File (*.csv);;All files (*)")
+        )
+        if (path.length > 0) {
+            appController.exportData("employees", "csv", path)
+        }
+    }
+
+    function exportCsvTemplateFile() {
+        const path = appController.pickSaveFile(
+            qsTr("Save CSV Roster Template"),
+            "employee_template.csv",
+            qsTr("CSV File (*.csv);;All files (*)")
+        )
+        if (path.length > 0) {
+            appController.exportCsvTemplate(path)
+        }
+    }
+
     function toggleSort(columnKey) {
         if (sortKey === columnKey) {
             sortAsc = !sortAsc
@@ -283,10 +305,47 @@ Item {
                 }
 
                 Button {
-                    text: qsTr("Import CSV...")
+                    id: csvMenuButton
+                    text: qsTr("CSV ▾")
                     icon.name: "document-open"
                     font.pointSize: TypeScale.body
-                    onClicked: csvDialogLoader.active = true
+                    down: csvMenu.opened
+                    Accessible.name: qsTr("CSV Import and Export Menu")
+                    onClicked: {
+                        if (csvMenu.opened) {
+                            csvMenu.close()
+                        } else {
+                            csvMenu.popup(csvMenuButton, 0, csvMenuButton.height)
+                        }
+                    }
+
+                    Menu {
+                        id: csvMenu
+
+                        MenuItem {
+                            text: qsTr("Import CSV...")
+                            icon.name: "document-open"
+                            icon.color: highlighted || down ? palette.highlightedText : palette.text
+                            onTriggered: csvDialogLoader.active = true
+                        }
+
+                        MenuItem {
+                            enabled: appController.employeeCount > 0
+                            text: qsTr("Export CSV...")
+                            icon.name: "document-save-as"
+                            icon.color: highlighted || down ? palette.highlightedText : palette.text
+                            onTriggered: root.exportEmployeesCsv()
+                        }
+
+                        MenuSeparator {}
+
+                        MenuItem {
+                            text: qsTr("Save CSV Template...")
+                            icon.name: "document-new"
+                            icon.color: highlighted || down ? palette.highlightedText : palette.text
+                            onTriggered: root.exportCsvTemplateFile()
+                        }
+                    }
                 }
             }
 
@@ -490,7 +549,7 @@ Item {
                         visible: appController.employeeModel.count === 0
                         text: searchField.text.trim().length > 0
                               ? qsTr("No employees match your search.")
-                              : qsTr("No employee records yet. Click Add Employee or Import CSV to populate this user.dat file.")
+                              : qsTr("No employee records yet. Click Add Employee or use the CSV menu to populate this user.dat file.")
                         font.pointSize: TypeScale.body
                         color: root.palette.placeholderText
                     }

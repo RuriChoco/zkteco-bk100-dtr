@@ -651,17 +651,56 @@ def cmd_appimage(args: argparse.Namespace) -> int:
         env=env,
     )
 
-    # Step 3: Pack AppDir into the final portable x86_64 AppImage.
-    run_cmd(
-        [
-            str(linuxdeploy),
-            "--appdir",
-            str(appdir),
-            "--output",
-            "appimage",
-        ],
-        env=env,
+    # Step 2b: Ensure critical Qt 6 Wayland EGL client buffer integration and SVG icon plugins
+    # are present (linuxdeploy-plugin-qt skips wayland-graphics-integration-client and iconengines).
+    extra_deploy_dirs: list[Path] = []
+    explicit_plugin_copies = [
+        ("wayland-graphics-integration-client", "libqt-plugin-wayland-egl.so"),
+        ("wayland-graphics-integration-client", "libdmabuf-server.so"),
+        ("wayland-graphics-integration-client", "libdrm-egl-server.so"),
+        ("wayland-graphics-integration-client", "libshm-emulation-server.so"),
+        ("iconengines", "libqsvgicon.so"),
+    ]
+    for subdir, filename in explicit_plugin_copies:
+        src_plugin = qt_plugins_root / subdir / filename
+        if src_plugin.is_file():
+            dst_dir = appdir / "usr" / "plugins" / subdir
+            dst_dir.mkdir(parents=True, exist_ok=True)
+            dst_plugin = dst_dir / filename
+            if not dst_plugin.exists():
+                shutil.copy2(src_plugin, dst_plugin)
+                log("COPY", f"Explicit Qt plugin: {src_plugin} -> {dst_plugin}")
+            if dst_dir not in extra_deploy_dirs:
+                extra_deploy_dirs.append(dst_dir)
+
+    # Guardrail: fail fast if Wayland EGL buffer integration is missing when libqwayland is present.
+    wayland_platforms = list((appdir / "usr" / "plugins" / "platforms").glob("libqwayland*.so"))
+    wayland_egl_plugin = (
+        appdir / "usr" / "plugins" / "wayland-graphics-integration-client" / "libqt-plugin-wayland-egl.so"
     )
+    if wayland_platforms and not wayland_egl_plugin.is_file():
+        log(
+            "ERROR",
+            f"Wayland platform plugin present ({wayland_platforms[0].name}) but missing {wayland_egl_plugin}",
+        )
+        return 1
+
+    # Step 3: Patch RPATHs/deps for explicitly copied Qt plugins (keeping host Wayland/EGL drivers)
+    # and pack AppDir into the final portable x86_64 AppImage.
+    pack_cmd = [
+        str(linuxdeploy),
+        "--appdir",
+        str(appdir),
+        "--exclude-library=libwayland-client.so*",
+        "--exclude-library=libwayland-egl.so*",
+        "--exclude-library=libEGL.so*",
+        "--exclude-library=libGL.so*",
+        "--exclude-library=libOpenGL.so*",
+    ]
+    for dep_dir in extra_deploy_dirs:
+        pack_cmd.extend(["--deploy-deps-only", str(dep_dir)])
+    pack_cmd.extend(["--output", "appimage"])
+    run_cmd(pack_cmd, env=env)
 
     if not out_appimage.is_file():
         log("ERROR", f"Expected AppImage not created at {out_appimage}")

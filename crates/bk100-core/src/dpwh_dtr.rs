@@ -616,6 +616,14 @@ xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">
     // Rows 14-44: Days 1 through 31
     let max_day = days_in_month(year, month);
     let mut total_undertime_mins: u32 = 0;
+    let mut weekend_merges: Vec<String> = Vec::new();
+    let cell_text_or_blank = |cell_ref: &str, style: usize, text: &str| -> String {
+        if text.is_empty() {
+            cell_blank(cell_ref, style)
+        } else {
+            cell_str(cell_ref, style, text)
+        }
+    };
 
     for day in 1..=31u32 {
         let r = 13 + day;
@@ -625,91 +633,97 @@ xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">
             None
         };
 
-        let (am_in, am_out, pm_in, pm_out, ut_str, remarks) =
-            if let (Some(date), Some(rec)) = (date_opt, by_day.get(&day)) {
+        // Official DPWH DTR sheet rules:
+        // - Remarks (G14:I44) stay blank on every row; staff write remarks manually by hand.
+        // - Holidays stay as 4 unmerged blank time boxes (B..E) with Remarks blank
+        //   (kept here so any future holiday handling preserves blank time cells).
+        // - Unworked Saturday/Sunday rows merge B{r}:E{r} with centered red SATURDAY/SUNDAY.
+        // - Worked overtime (including Saturday/Sunday OT) uses plain black time cells in B..E
+        //   just like a normal working day, with no red highlight and no B:E merge.
+        let times_opt = date_opt.and_then(|date| {
+            by_day.get(&day).and_then(|rec| {
+                let am_in_raw = if !rec.am_in.is_empty() {
+                    &rec.am_in
+                } else {
+                    &rec.ot_am_in
+                };
+                let am_out_raw = if !rec.am_out.is_empty() {
+                    &rec.am_out
+                } else {
+                    &rec.ot_am_out
+                };
+                let pm_in_raw = if !rec.pm_in.is_empty() {
+                    &rec.pm_in
+                } else {
+                    &rec.ot_pm_in
+                };
+                let pm_out_raw = if !rec.pm_out.is_empty() {
+                    &rec.pm_out
+                } else {
+                    &rec.ot_pm_out
+                };
+                let has_any_time = !am_in_raw.is_empty()
+                    || !am_out_raw.is_empty()
+                    || !pm_in_raw.is_empty()
+                    || !pm_out_raw.is_empty();
+                has_any_time.then(|| {
+                    (
+                        date,
+                        *rec,
+                        fmt_am_cell(am_in_raw),
+                        fmt_am_cell(am_out_raw),
+                        fmt_pm_cell(pm_in_raw),
+                        fmt_pm_cell(pm_out_raw),
+                    )
+                })
+            })
+        });
+
+        let (b_cell, c_cell, d_cell, e_cell, f_cell) =
+            if let Some((date, rec, am_in, am_out, pm_in, pm_out)) = times_opt {
                 let ut_mins = compute_dpwh_undertime_minutes(date, rec);
                 total_undertime_mins += ut_mins;
-
-                let mut note_parts = Vec::new();
-                if matches!(date.weekday(), Weekday::Sat | Weekday::Sun) {
-                    note_parts.push(if date.weekday() == Weekday::Sat {
-                        "SAT".to_string()
-                    } else {
-                        "SUN".to_string()
-                    });
-                }
-                let has_ot_am = !rec.ot_am_in.is_empty() || !rec.ot_am_out.is_empty();
-                let has_ot_pm = !rec.ot_pm_in.is_empty() || !rec.ot_pm_out.is_empty();
-                if has_ot_am && has_ot_pm && rec.ot_am_out.is_empty() && rec.ot_pm_in.is_empty() {
-                    // Single continuous OT span across noon (e.g. 09:00-03:00).
-                    note_parts.push(format!(
-                        "OT {}-{}",
-                        fmt_am_cell(&rec.ot_am_in),
-                        fmt_pm_cell(&rec.ot_pm_out)
-                    ));
-                } else {
-                    if has_ot_am {
-                        note_parts.push(format!(
-                            "OT AM {}-{}",
-                            fmt_am_cell(&rec.ot_am_in),
-                            fmt_am_cell(&rec.ot_am_out)
-                        ));
-                    }
-                    if has_ot_pm {
-                        note_parts.push(format!(
-                            "OT PM {}-{}",
-                            fmt_pm_cell(&rec.ot_pm_in),
-                            fmt_pm_cell(&rec.ot_pm_out)
-                        ));
-                    }
-                }
-                if rec.has_issue {
-                    let cleaned = rec.status.replace("[Warning] ", "");
-                    note_parts.push(cleaned);
-                }
-
+                let ut_str = fmt_undertime(ut_mins);
                 (
-                    fmt_am_cell(&rec.am_in),
-                    fmt_am_cell(&rec.am_out),
-                    fmt_pm_cell(&rec.pm_in),
-                    fmt_pm_cell(&rec.pm_out),
-                    fmt_undertime(ut_mins),
-                    note_parts.join("; "),
+                    cell_text_or_blank(&format!("B{r}"), 10, &am_in),
+                    cell_text_or_blank(&format!("C{r}"), 10, &am_out),
+                    cell_text_or_blank(&format!("D{r}"), 10, &pm_in),
+                    cell_text_or_blank(&format!("E{r}"), 10, &pm_out),
+                    cell_text_or_blank(&format!("F{r}"), 10, &ut_str),
                 )
-            } else if let Some(date) = date_opt {
-                let weekend = match date.weekday() {
-                    Weekday::Sat => "SATURDAY",
-                    Weekday::Sun => "SUNDAY",
-                    _ => "",
-                };
+            } else if let Some(label) = date_opt.and_then(|date| match date.weekday() {
+                Weekday::Sat => Some("SATURDAY"),
+                Weekday::Sun => Some("SUNDAY"),
+                _ => None,
+            }) {
+                weekend_merges.push(format!("B{r}:E{r}"));
                 (
-                    String::new(),
-                    String::new(),
-                    String::new(),
-                    String::new(),
-                    String::new(),
-                    weekend.to_string(),
+                    cell_str(&format!("B{r}"), 18, label),
+                    cell_blank(&format!("C{r}"), 18),
+                    cell_blank(&format!("D{r}"), 18),
+                    cell_blank(&format!("E{r}"), 18),
+                    cell_blank(&format!("F{r}"), 10),
                 )
             } else {
+                // Unworked weekday, holiday, or overflow day (> max_day): 4 blank time boxes.
                 (
-                    String::new(),
-                    String::new(),
-                    String::new(),
-                    String::new(),
-                    String::new(),
-                    String::new(),
+                    cell_blank(&format!("B{r}"), 10),
+                    cell_blank(&format!("C{r}"), 10),
+                    cell_blank(&format!("D{r}"), 10),
+                    cell_blank(&format!("E{r}"), 10),
+                    cell_blank(&format!("F{r}"), 10),
                 )
             };
 
         out.push_str(&format!(
             "<row r=\"{r}\" ht=\"15.5\" customHeight=\"1\">{}{}{}{}{}{}{}{}{}</row>",
             cell_num(&format!("A{r}"), 10, day),
-            cell_str(&format!("B{r}"), 10, &am_in),
-            cell_str(&format!("C{r}"), 10, &am_out),
-            cell_str(&format!("D{r}"), 10, &pm_in),
-            cell_str(&format!("E{r}"), 10, &pm_out),
-            cell_str(&format!("F{r}"), 10, &ut_str),
-            cell_str(&format!("G{r}"), 11, &remarks),
+            b_cell,
+            c_cell,
+            d_cell,
+            e_cell,
+            f_cell,
+            cell_blank(&format!("G{r}"), 11),
             cell_blank(&format!("H{r}"), 11),
             cell_blank(&format!("I{r}"), 11),
         ));
@@ -792,6 +806,7 @@ xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">
     for r in 14..=44 {
         merges.push(format!("G{r}:I{r}"));
     }
+    merges.extend(weekend_merges);
     merges.extend([
         "C45:E45".to_string(),
         "A47:I49".to_string(),
@@ -911,16 +926,17 @@ xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">
 // 7: Arial 9 right | 8: Arial 9 center + bottom border | 9: Arial 9 bold center + box border
 // 10: Arial 9 center + box border | 11: Arial 9 left + box border | 12: Arial 9 bold right
 // 13: Arial 9 bold center + top/bottom border | 14: Arial 9 wrap left | 15: Arial 9 bold center + bottom border
-// 16: Arial 8 italic center | 17: Arial 8 italic left
+// 16: Arial 8 italic center | 17: Arial 8 italic left | 18: Arial 9 red center + box border
 const DPWH_STYLES_XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
-<fonts count=\"6\">\
+<fonts count=\"7\">\
 <font><sz val=\"9\"/><name val=\"Arial\"/></font>\
 <font><b/><sz val=\"9\"/><name val=\"Arial\"/></font>\
 <font><b/><sz val=\"10\"/><name val=\"Arial\"/></font>\
 <font><b/><sz val=\"14\"/><name val=\"Arial\"/></font>\
 <font><b/><u/><sz val=\"9\"/><name val=\"Arial\"/></font>\
 <font><i/><sz val=\"8\"/><name val=\"Arial\"/></font>\
+<font><sz val=\"9\"/><color rgb=\"FFC00000\"/><name val=\"Arial\"/></font>\
 </fonts>\
 <fills count=\"2\">\
 <fill><patternFill patternType=\"none\"/></fill>\
@@ -933,7 +949,7 @@ const DPWH_STYLES_XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalo
 <border><left/><right/><top style=\"thin\"/><bottom style=\"thin\"/><diagonal/></border>\
 </borders>\
 <cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>\
-<cellXfs count=\"18\">\
+<cellXfs count=\"19\">\
 <xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>\
 <xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>\
 <xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>\
@@ -952,6 +968,7 @@ const DPWH_STYLES_XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalo
 <xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"1\" xfId=\"0\" applyFont=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>\
 <xf numFmtId=\"0\" fontId=\"5\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>\
 <xf numFmtId=\"0\" fontId=\"5\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyAlignment=\"1\"><alignment horizontal=\"left\" vertical=\"center\"/></xf>\
-</cellXfs>\
+<xf numFmtId=\"0\" fontId=\"6\" fillId=\"0\" borderId=\"2\" xfId=\"0\" applyFont=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>\
+</cellXfs>\\
 <cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>\
 </styleSheet>";

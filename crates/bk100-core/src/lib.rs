@@ -475,9 +475,33 @@ mod tests {
             3
         );
         let dpwh_text = String::from_utf8_lossy(&fs::read(&dpwh_ot_xlsx).unwrap()).into_owned();
-        assert!(dpwh_text.contains("OT AM 08:00-12:00"));
-        assert!(dpwh_text.contains("OT PM 01:00-05:00"));
-        assert!(dpwh_text.contains("OT PM 05:30-07:30"));
+        assert!(dpwh_text.contains("FFC00000"));
+        assert!(dpwh_text.contains("<mergeCell ref=\"B19:E19\"/>"));
+        assert!(dpwh_text.contains("<mergeCell ref=\"B25:E25\"/>"));
+        assert!(dpwh_text.contains("<c r=\"B19\" t=\"inlineStr\" s=\"18\"><is><t xml:space=\"preserve\">SUNDAY</t></is></c>"));
+        assert!(dpwh_text.contains("<c r=\"B25\" t=\"inlineStr\" s=\"18\"><is><t xml:space=\"preserve\">SATURDAY</t></is></c>"));
+        // Remarks column must never be filled digitally.
+        assert!(!dpwh_text.contains("OT AM"));
+        assert!(!dpwh_text.contains("OT PM"));
+        assert!(!dpwh_text.contains("<c r=\"G16\" t=\"inlineStr\""));
+        assert!(!dpwh_text.contains("<c r=\"G18\" t=\"inlineStr\""));
+        assert!(!dpwh_text.contains("<c r=\"G19\" t=\"inlineStr\""));
+
+        // Verify worked Saturday (employee 8888 on 2026-12-05 -> row 18) formats as plain normal day.
+        let dpwh_emp8888_xlsx = temp.join("dpwh_emp8888.xlsx");
+        assert_eq!(
+            crate::dpwh_dtr::export_dpwh_dtr_xlsx(&report.daily_rows[2..3], &dpwh_emp8888_xlsx)
+                .expect("dpwh emp 8888 xlsx"),
+            1
+        );
+        let emp8888_text =
+            String::from_utf8_lossy(&fs::read(&dpwh_emp8888_xlsx).unwrap()).into_owned();
+        assert!(!emp8888_text.contains("<mergeCell ref=\"B18:E18\"/>"));
+        assert!(emp8888_text.contains("<c r=\"B18\" t=\"inlineStr\" s=\"10\"><is><t xml:space=\"preserve\">08:00</t></is></c>"));
+        assert!(emp8888_text.contains("<c r=\"C18\" t=\"inlineStr\" s=\"10\"><is><t xml:space=\"preserve\">12:00</t></is></c>"));
+        assert!(emp8888_text.contains("<c r=\"D18\" t=\"inlineStr\" s=\"10\"><is><t xml:space=\"preserve\">01:00</t></is></c>"));
+        assert!(emp8888_text.contains("<c r=\"E18\" t=\"inlineStr\" s=\"10\"><is><t xml:space=\"preserve\">05:00</t></is></c>"));
+        assert!(emp8888_text.contains("<mergeCell ref=\"B19:E19\"/>"));
 
         for p in [&roster_xlsx, &daily_xlsx, &raw_xlsx] {
             let bytes = fs::read(p).expect("read xlsx");

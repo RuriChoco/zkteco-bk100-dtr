@@ -3,7 +3,7 @@
 pub use crate::{
     rust_add_employee, rust_clear_attlog, rust_clear_session, rust_commit_csv,
     rust_create_new_user_dat, rust_detect_usb_drives, rust_edit_employee, rust_export_csv,
-    rust_export_csv_template, rust_export_diagnostic_report, rust_export_dpwh_dtr_xlsx,
+    rust_export_csv_template, rust_export_diagnostic_report, rust_export_dpwh_dtr_folder,
     rust_export_dpwh_template_xls, rust_export_dtr_daily_csv, rust_export_dtr_daily_xlsx,
     rust_export_dtr_raw_csv, rust_export_dtr_raw_xlsx, rust_export_roster_xlsx,
     rust_get_config_snapshot, rust_get_dtr_snapshot, rust_get_snapshot, rust_load_attlog,
@@ -36,6 +36,7 @@ pub mod ffi {
         uid: u16,
         user_id: String,
         name: String,
+        full_legal_name: String,
         privilege: u8,
         role_label: String,
         password: String,
@@ -155,6 +156,16 @@ pub mod ffi {
     }
 
     #[derive(Debug, Clone)]
+    struct DtrMonthOptionItem {
+        ym_key: String,
+        label: String,
+        clean_label: String,
+        start_date: String,
+        end_date: String,
+        is_upcoming: bool,
+    }
+
+    #[derive(Debug, Clone)]
     struct DtrSnapshot {
         view_state: String,
         source_path: String,
@@ -165,6 +176,7 @@ pub mod ffi {
         total_punches: usize,
         filtered_punches_count: usize,
         issue_count: usize,
+        available_months: Vec<DtrMonthOptionItem>,
         daily_rows: Vec<DtrDailyRowItem>,
         issues: Vec<DtrIssueItem>,
     }
@@ -215,6 +227,7 @@ pub mod ffi {
             uid: u16,
             user_id: &str,
             name: &str,
+            full_legal_name: &str,
             privilege: u8,
             password: &str,
             card_str: &str,
@@ -224,6 +237,7 @@ pub mod ffi {
             original_uid: u16,
             user_id: &str,
             name: &str,
+            full_legal_name: &str,
             privilege: u8,
             password: &str,
             card_str: &str,
@@ -282,7 +296,7 @@ pub mod ffi {
             query: &str,
             target_path: &str,
         ) -> ActionResult;
-        fn rust_export_dpwh_dtr_xlsx(
+        fn rust_export_dpwh_dtr_folder(
             from_date: &str,
             to_date: &str,
             query: &str,
@@ -290,7 +304,7 @@ pub mod ffi {
             auto_half_day: bool,
             weekend_as_ot: bool,
             auto_extra_punch_ot: bool,
-            target_path: &str,
+            target_dir: &str,
         ) -> ActionResult;
         fn rust_export_dpwh_template_xls(target_path: &str) -> ActionResult;
         fn rust_get_config_snapshot() -> ConfigSnapshot;

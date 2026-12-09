@@ -11,20 +11,11 @@ Dialog {
     property int uidValue: 1
     property string initialUserId: ""
     property string initialName: ""
+    property string initialFullLegalName: ""
     property int initialPrivilege: 0
     property string initialPassword: ""
     property string initialCard: ""
     property int initialGroup: 1
-
-    signal submitted(int uid, string userId, string name, int privilege, string password, string cardStr, int group)
-
-    parent: Overlay.overlay
-    anchors.centerIn: parent
-    width: Math.min(540, Math.max(380, (Overlay.overlay ? Overlay.overlay.width : 800) - 48))
-    padding: 18
-    title: editMode ? qsTr("Edit Employee") : qsTr("Add Employee")
-    modal: true
-    closePolicy: Popup.CloseOnEscape
 
     property bool hasErrors: false
     property bool hasWarnings: false
@@ -36,6 +27,16 @@ Dialog {
     readonly property int nameByteLen: appController.utf8ByteLength(nameField.text.trim())
     readonly property int passByteLen: appController.utf8ByteLength(passwordField.text.trim())
     readonly property int idByteLen: appController.utf8ByteLength(userIdField.text.trim())
+
+    signal submitted(int uid, string userId, string name, string fullLegalName, int privilege, string password, string cardStr, int group)
+
+    parent: Overlay.overlay
+    anchors.centerIn: parent
+    width: Math.min(580, Math.max(400, (Overlay.overlay ? Overlay.overlay.width : 800) - 48))
+    padding: 16
+    title: editMode ? qsTr("Edit Employee") : qsTr("Add Employee")
+    modal: true
+    closePolicy: Popup.CloseOnEscape
 
     function runValidation() {
         const priv = roleCodes[roleCombo.currentIndex] ?? 0
@@ -58,6 +59,10 @@ Dialog {
     onOpened: {
         userIdField.text = initialUserId
         nameField.text = initialName
+        const legalTrim = initialFullLegalName.trim()
+        const nameTrim = initialName.trim()
+        sameNameCheck.checked = (legalTrim.length === 0 || legalTrim === nameTrim)
+        fullLegalNameField.text = sameNameCheck.checked ? initialName : initialFullLegalName
         const idx = roleCodes.indexOf(initialPrivilege)
         roleCombo.currentIndex = idx >= 0 ? idx : 0
         passwordField.text = initialPassword
@@ -69,209 +74,274 @@ Dialog {
     }
 
     contentItem: ColumnLayout {
-        spacing: 14
+        spacing: 10
 
-        GridLayout {
+        ScrollView {
+            contentWidth: availableWidth
+            implicitHeight: Math.min(
+                formCol.implicitHeight,
+                Math.max(220, (Overlay.overlay ? Overlay.overlay.height : 700) - 180)
+            )
+            clip: true
             Layout.fillWidth: true
-            columns: 2
-            columnSpacing: 14
-            rowSpacing: 10
 
-            // Row 1: Employee ID
-            Label {
-                Layout.preferredWidth: 115
-                Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
-                horizontalAlignment: Text.AlignRight
-                text: qsTr("Employee ID:")
-                font.pointSize: TypeScale.body
-            }
-            TextField {
-                id: userIdField
-                Layout.fillWidth: true
-                placeholderText: qsTr("e.g. 1001")
-                font.pointSize: TypeScale.body
-                onTextChanged: root.runValidation()
-            }
-
-            Item { implicitHeight: 1; Accessible.ignored: true }
-            Label {
-                Layout.fillWidth: true
-                Layout.topMargin: -6
-                Layout.bottomMargin: 4
-                text: qsTr("%1 / 23 bytes (shown on DTR keypad)").arg(root.idByteLen)
-                font.pointSize: TypeScale.caption
-                color: root.idByteLen > 23 ? Theme.errorFg : root.palette.placeholderText
-            }
-
-            // Row 2: Employee Name
-            Label {
-                Layout.preferredWidth: 115
-                Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
-                horizontalAlignment: Text.AlignRight
-                text: qsTr("Employee Name:")
-                font.pointSize: TypeScale.body
-            }
-            TextField {
-                id: nameField
-                Layout.fillWidth: true
-                placeholderText: qsTr("Full name shown on DTR screen")
-                font.pointSize: TypeScale.body
-                onTextChanged: root.runValidation()
-            }
-
-            Item { implicitHeight: 1; Accessible.ignored: true }
-            Label {
-                Layout.fillWidth: true
-                Layout.topMargin: -6
-                Layout.bottomMargin: 4
-                text: qsTr("%1 / 23 bytes (UTF-8 hardware limit)").arg(root.nameByteLen)
-                font.pointSize: TypeScale.caption
-                color: root.nameByteLen > 23 ? Theme.errorFg : root.palette.placeholderText
-            }
-
-            // Row 3: Role
-            Label {
-                Layout.preferredWidth: 115
-                Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
-                horizontalAlignment: Text.AlignRight
-                text: qsTr("Role:")
-                font.pointSize: TypeScale.body
-            }
-            ComboBox {
-                id: roleCombo
-                Layout.fillWidth: true
-                font.pointSize: TypeScale.body
-                model: [
-                    qsTr("Employee"),
-                    qsTr("Super Admin")
-                ]
-                onActivated: root.runValidation()
-            }
-
-            // Row 4: Passcode
-            Label {
-                Layout.preferredWidth: 115
-                Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
-                horizontalAlignment: Text.AlignRight
-                text: root.isSuperAdmin ? qsTr("Passcode*:") : qsTr("Passcode:")
-                font.pointSize: TypeScale.body
-            }
-            TextField {
-                id: passwordField
-                Layout.fillWidth: true
-                placeholderText: root.isSuperAdmin
-                                 ? qsTr("Required for Super Admin (up to 8 digits)")
-                                 : qsTr("Optional, up to 8 digits")
-                font.pointSize: TypeScale.body
-                onTextChanged: root.runValidation()
-            }
-
-            Item { implicitHeight: 1; Accessible.ignored: true }
-            Label {
-                Layout.fillWidth: true
-                Layout.topMargin: -6
-                Layout.bottomMargin: 4
-                text: root.isSuperAdmin
-                      ? qsTr("Required numeric passcode for Super Admin (%1 / 8 bytes)").arg(root.passByteLen)
-                      : qsTr("%1 / 8 bytes").arg(root.passByteLen)
-                font.pointSize: TypeScale.caption
-                color: (root.passByteLen > 8 || (root.isSuperAdmin && root.passByteLen === 0))
-                       ? Theme.errorFg
-                       : root.palette.placeholderText
-            }
-
-            // Row 5: RFID Card
-            Label {
-                Layout.preferredWidth: 115
-                Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
-                horizontalAlignment: Text.AlignRight
-                text: qsTr("RFID Card #:")
-                font.pointSize: TypeScale.body
-            }
-            TextField {
-                id: cardField
-                Layout.fillWidth: true
-                placeholderText: qsTr("Optional (leave blank if unused)")
-                font.pointSize: TypeScale.body
-                onTextChanged: root.runValidation()
-            }
-        }
-
-        // Collapsible Advanced section (door access control group & internal slot)
-        ColumnLayout {
-            Layout.fillWidth: true
-            spacing: 8
-
-            CheckBox {
-                id: advancedToggle
-                checked: root.showAdvanced
-                text: qsTr("Advanced (Access Group & Internal Slot)")
-                font.pointSize: TypeScale.caption
-                onToggled: root.showAdvanced = checked
-            }
-
-            Frame {
-                Layout.fillWidth: true
-                visible: root.showAdvanced
-                padding: 12
+            ColumnLayout {
+                id: formCol
+                width: parent.width
+                spacing: 10
 
                 GridLayout {
-                    anchors.fill: parent
                     columns: 2
                     columnSpacing: 14
                     rowSpacing: 8
+                    Layout.fillWidth: true
 
+                    // Row 1: Employee ID
                     Label {
-                        Layout.preferredWidth: 103
-                        Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
                         horizontalAlignment: Text.AlignRight
-                        text: qsTr("Access Group:")
+                        text: qsTr("Employee ID:")
                         font.pointSize: TypeScale.body
+                        Layout.preferredWidth: 122
+                        Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
                     }
-                    SpinBox {
-                        id: groupSpin
-                        Layout.alignment: Qt.AlignLeft
-                        from: 1
-                        to: 99
-                        value: 1
+                    TextField {
+                        id: userIdField
+                        placeholderText: qsTr("e.g. 1001")
                         font.pointSize: TypeScale.body
-                        onValueModified: root.runValidation()
+                        Layout.fillWidth: true
+                        onTextChanged: root.runValidation()
                     }
 
                     Item { implicitHeight: 1; Accessible.ignored: true }
                     Label {
+                        text: qsTr("%1 / 23 bytes (shown on DTR keypad)").arg(root.idByteLen)
+                        font.pointSize: TypeScale.caption
+                        color: root.idByteLen > 23 ? Theme.errorFg : root.palette.placeholderText
                         Layout.fillWidth: true
                         Layout.topMargin: -4
-                        text: qsTr("Door access control group (leave at 1 for DTR only)")
-                        font.pointSize: TypeScale.caption
-                        color: root.palette.placeholderText
-                        wrapMode: Text.WordWrap
+                        Layout.bottomMargin: 2
                     }
 
+                    // Row 2: Device Name (23-byte machine limit)
                     Label {
-                        Layout.preferredWidth: 103
-                        Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
                         horizontalAlignment: Text.AlignRight
-                        text: qsTr("Internal Slot:")
-                        font.pointSize: TypeScale.caption
-                        color: root.palette.placeholderText
+                        text: qsTr("Device Name:")
+                        font.pointSize: TypeScale.body
+                        Layout.preferredWidth: 122
+                        Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
                     }
-                    Label {
+                    TextField {
+                        id: nameField
+                        placeholderText: qsTr("Short ASCII name on machine (max 23 bytes)")
+                        font.pointSize: TypeScale.body
                         Layout.fillWidth: true
-                        text: root.editMode
-                              ? qsTr("UID %1 (locked to preserve enrolled biometrics)").arg(root.uidValue)
-                              : qsTr("UID %1 (auto-assigned safe slot)").arg(root.uidValue)
+                        onTextChanged: {
+                            if (sameNameCheck.checked) {
+                                fullLegalNameField.text = text
+                            }
+                            root.runValidation()
+                        }
+                    }
+
+                    Item { implicitHeight: 1; Accessible.ignored: true }
+                    Label {
+                        text: qsTr("%1 / 23 bytes (UTF-8 hardware limit; avoid Ñ/ñ on machine)").arg(root.nameByteLen)
+                        font.pointSize: TypeScale.caption
+                        color: root.nameByteLen > 23 ? Theme.errorFg : root.palette.placeholderText
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                        Layout.topMargin: -4
+                        Layout.bottomMargin: 2
+                    }
+
+                    // Frictionless sync toggle between Device Name and Full Legal Name
+                    Item { implicitHeight: 1; Accessible.ignored: true }
+                    CheckBox {
+                        id: sameNameCheck
+                        checked: true
+                        text: qsTr("Full legal name is the same as Device Name")
+                        font.pointSize: TypeScale.caption
+                        Layout.fillWidth: true
+                        onToggled: {
+                            if (checked) {
+                                fullLegalNameField.text = nameField.text
+                            } else {
+                                fullLegalNameField.forceActiveFocus()
+                            }
+                        }
+                    }
+
+                    // Row 3: Full Legal Name (DPWH export name, supports Ñ/ñ and long names)
+                    Label {
+                        horizontalAlignment: Text.AlignRight
+                        text: qsTr("Full Legal Name:")
+                        font.pointSize: TypeScale.body
+                        Layout.preferredWidth: 122
+                        Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+                    }
+                    TextField {
+                        id: fullLegalNameField
+                        enabled: !sameNameCheck.checked
+                        placeholderText: qsTr("Complete legal name for DPWH DTR export (supports Ñ/ñ)")
+                        font.pointSize: TypeScale.body
+                        Layout.fillWidth: true
+                    }
+
+                    Item { implicitHeight: 1; Accessible.ignored: true }
+                    Label {
+                        text: qsTr("Used on exported DPWH DTR files. Supports Ñ/ñ and long names.")
                         font.pointSize: TypeScale.caption
                         color: root.palette.placeholderText
                         wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                        Layout.topMargin: -4
+                        Layout.bottomMargin: 2
+                    }
+
+                    // Row 4: Role
+                    Label {
+                        horizontalAlignment: Text.AlignRight
+                        text: qsTr("Role:")
+                        font.pointSize: TypeScale.body
+                        Layout.preferredWidth: 122
+                        Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+                    }
+                    ComboBox {
+                        id: roleCombo
+                        font.pointSize: TypeScale.body
+                        model: [
+                            qsTr("Employee"),
+                            qsTr("Super Admin")
+                        ]
+                        Layout.fillWidth: true
+                        onActivated: root.runValidation()
+                    }
+
+                    // Row 5: Passcode
+                    Label {
+                        horizontalAlignment: Text.AlignRight
+                        text: root.isSuperAdmin ? qsTr("Passcode*:") : qsTr("Passcode:")
+                        font.pointSize: TypeScale.body
+                        Layout.preferredWidth: 122
+                        Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+                    }
+                    TextField {
+                        id: passwordField
+                        placeholderText: root.isSuperAdmin
+                                         ? qsTr("Required for Super Admin (up to 8 digits)")
+                                         : qsTr("Optional, up to 8 digits")
+                        font.pointSize: TypeScale.body
+                        Layout.fillWidth: true
+                        onTextChanged: root.runValidation()
+                    }
+
+                    Item { implicitHeight: 1; Accessible.ignored: true }
+                    Label {
+                        text: root.isSuperAdmin
+                              ? qsTr("Required numeric passcode for Super Admin (%1 / 8 bytes)").arg(root.passByteLen)
+                              : qsTr("%1 / 8 bytes").arg(root.passByteLen)
+                        font.pointSize: TypeScale.caption
+                        color: (root.passByteLen > 8 || (root.isSuperAdmin && root.passByteLen === 0))
+                               ? Theme.errorFg
+                               : root.palette.placeholderText
+                        Layout.fillWidth: true
+                        Layout.topMargin: -4
+                        Layout.bottomMargin: 2
+                    }
+
+                    // Row 6: RFID Card
+                    Label {
+                        horizontalAlignment: Text.AlignRight
+                        text: qsTr("RFID Card #:")
+                        font.pointSize: TypeScale.body
+                        Layout.preferredWidth: 122
+                        Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+                    }
+                    TextField {
+                        id: cardField
+                        placeholderText: qsTr("Optional (leave blank if unused)")
+                        font.pointSize: TypeScale.body
+                        Layout.fillWidth: true
+                        onTextChanged: root.runValidation()
+                    }
+                }
+
+                // Collapsible Advanced section (door access control group & internal slot)
+                ColumnLayout {
+                    spacing: 8
+                    Layout.fillWidth: true
+
+                    CheckBox {
+                        id: advancedToggle
+                        checked: root.showAdvanced
+                        text: qsTr("Advanced (Access Group & Internal Slot)")
+                        font.pointSize: TypeScale.caption
+                        onToggled: root.showAdvanced = checked
+                    }
+
+                    Frame {
+                        visible: root.showAdvanced
+                        padding: 12
+                        Layout.fillWidth: true
+
+                        GridLayout {
+                            anchors.fill: parent
+                            columns: 2
+                            columnSpacing: 14
+                            rowSpacing: 8
+
+                            Label {
+                                horizontalAlignment: Text.AlignRight
+                                text: qsTr("Access Group:")
+                                font.pointSize: TypeScale.body
+                                Layout.preferredWidth: 110
+                                Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+                            }
+                            SpinBox {
+                                id: groupSpin
+                                from: 1
+                                to: 99
+                                value: 1
+                                font.pointSize: TypeScale.body
+                                Layout.alignment: Qt.AlignLeft
+                                onValueModified: root.runValidation()
+                            }
+
+                            Item { implicitHeight: 1; Accessible.ignored: true }
+                            Label {
+                                text: qsTr("Door access control group (leave at 1 for DTR only)")
+                                font.pointSize: TypeScale.caption
+                                color: root.palette.placeholderText
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                                Layout.topMargin: -4
+                            }
+
+                            Label {
+                                horizontalAlignment: Text.AlignRight
+                                text: qsTr("Internal Slot:")
+                                font.pointSize: TypeScale.caption
+                                color: root.palette.placeholderText
+                                Layout.preferredWidth: 110
+                                Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+                            }
+                            Label {
+                                text: root.editMode
+                                      ? qsTr("UID %1 (locked to preserve enrolled biometrics)").arg(root.uidValue)
+                                      : qsTr("UID %1 (auto-assigned safe slot)").arg(root.uidValue)
+                                font.pointSize: TypeScale.caption
+                                color: root.palette.placeholderText
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                            }
+                        }
                     }
                 }
             }
         }
 
         Rectangle {
-            Layout.fillWidth: true
-            implicitHeight: valLabel.implicitHeight + 20
+            implicitHeight: valLabel.implicitHeight + 18
             radius: 4
             color: root.hasErrors
                    ? Theme.errorBg
@@ -280,11 +350,12 @@ Dialog {
                           ? Theme.errorFg
                           : (root.hasWarnings ? Theme.warningFg : Theme.readyFg)
             border.width: 1
+            Layout.fillWidth: true
 
             Label {
                 id: valLabel
                 anchors.fill: parent
-                anchors.margins: 10
+                anchors.margins: 9
                 text: root.validationSummary
                 font.pointSize: TypeScale.caption
                 color: root.hasErrors
@@ -311,10 +382,12 @@ Dialog {
             DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
             onClicked: {
                 const priv = root.roleCodes[roleCombo.currentIndex] ?? 0
+                const legal = sameNameCheck.checked ? nameField.text : fullLegalNameField.text
                 root.submitted(
                     root.uidValue,
                     userIdField.text,
                     nameField.text,
+                    legal,
                     priv,
                     passwordField.text,
                     cardField.text,

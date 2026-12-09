@@ -57,6 +57,11 @@ class AppController : public QObject {
     Q_PROPERTY(int dtrTotalPunches READ dtrTotalPunches NOTIFY dtrChanged)
     Q_PROPERTY(int dtrIssueCount READ dtrIssueCount NOTIFY dtrChanged)
     Q_PROPERTY(QStringList dtrEmployeeIndexOptions READ dtrEmployeeIndexOptions NOTIFY dtrChanged)
+    Q_PROPERTY(QStringList dtrMonthOptions READ dtrMonthOptions NOTIFY dtrChanged)
+    Q_PROPERTY(int dtrSelectedMonthIndex READ dtrSelectedMonthIndex NOTIFY dtrChanged)
+    Q_PROPERTY(bool dtrSelectedMonthIsUpcoming READ dtrSelectedMonthIsUpcoming NOTIFY dtrChanged)
+    Q_PROPERTY(QString dtrSelectedMonthLabel READ dtrSelectedMonthLabel NOTIFY dtrChanged)
+    Q_PROPERTY(QString dtrLatestMonthLabel READ dtrLatestMonthLabel NOTIFY dtrChanged)
 
     // Device Settings / Health state
     Q_PROPERTY(QString configViewState READ configViewState NOTIFY configChanged)
@@ -120,6 +125,11 @@ public:
     int dtrTotalPunches() const { return dtr_total_punches_; }
     int dtrIssueCount() const { return dtr_issue_count_; }
     QStringList dtrEmployeeIndexOptions() const { return dtr_employee_index_options_; }
+    QStringList dtrMonthOptions() const { return dtr_month_options_; }
+    int dtrSelectedMonthIndex() const { return dtr_selected_month_index_; }
+    bool dtrSelectedMonthIsUpcoming() const { return dtr_selected_month_is_upcoming_; }
+    QString dtrSelectedMonthLabel() const { return dtr_selected_month_label_; }
+    QString dtrLatestMonthLabel() const { return dtr_latest_month_label_; }
 
     QString configViewState() const { return config_view_state_; }
     QString configSummaryText() const { return config_summary_text_; }
@@ -183,6 +193,7 @@ public:
         int uid,
         const QString& user_id,
         const QString& name,
+        const QString& full_legal_name,
         int privilege,
         const QString& password,
         const QString& card_str,
@@ -191,6 +202,7 @@ public:
         int original_uid,
         const QString& user_id,
         const QString& name,
+        const QString& full_legal_name,
         int privilege,
         const QString& password,
         const QString& card_str,
@@ -206,9 +218,9 @@ public:
 
     Q_INVOKABLE QVariantMap loadAttlog(const QString& path);
     Q_INVOKABLE void clearAttlog();
+    Q_INVOKABLE void selectDtrMonth(int month_index);
     Q_INVOKABLE void refreshDtr(
-        const QString& from_date,
-        const QString& to_date,
+        int month_index,
         const QString& query,
         int employee_index,
         bool issues_only);
@@ -236,6 +248,9 @@ private:
     void applyColorScheme();
     void setNotice(const QString& severity, const QString& message);
     static QVariantMap actionToMap(const ActionResult& res);
+
+    void applySelectedMonthIndex(int month_index);
+    void resetDtrFilters();
 
     QSettings settings_;
 
@@ -279,6 +294,15 @@ private:
     int dtr_issue_count_ = 0;
     QStringList dtr_employee_index_options_{QStringLiteral("All Employees")};
     QStringList dtr_employee_index_ids_{QString()};
+    QStringList dtr_month_options_;
+    QStringList dtr_month_clean_labels_;
+    QStringList dtr_month_starts_;
+    QStringList dtr_month_ends_;
+    QList<bool> dtr_month_upcoming_;
+    int dtr_selected_month_index_ = 0;
+    bool dtr_selected_month_is_upcoming_ = false;
+    QString dtr_selected_month_label_;
+    QString dtr_latest_month_label_;
 
     QString dtr_from_date_;
     QString dtr_to_date_;

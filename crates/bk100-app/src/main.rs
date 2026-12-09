@@ -3,15 +3,16 @@
 mod bridge;
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use bk100_core::attlog::{
-    analyze_dtr, analyze_dtr_with_rules, export_dtr_daily_csv, export_dtr_raw_csv,
-    DtrIssueSeverity, DtrRules,
+    analyze_dtr, analyze_dtr_with_rules, available_dtr_months, export_dtr_daily_csv,
+    export_dtr_raw_csv, DtrIssueSeverity, DtrRules,
 };
 use bk100_core::config::{evaluate_config, export_diagnostic_report, ConfigSeverity};
 use bk100_core::csv_io::{export_roster_csv, export_roster_csv_template, CsvRowAction};
-use bk100_core::dpwh_dtr::{export_dpwh_dtr_xlsx, export_dpwh_template_xls};
+use bk100_core::dpwh_dtr::{export_dpwh_dtr_folder, export_dpwh_template_xls};
 use bk100_core::session::AppSession;
 use bk100_core::user_dat::{format_hexdump, role_label, UserRecord};
 use bk100_core::validator::{validate_draft, Severity};
@@ -24,9 +25,16 @@ use chrono::NaiveDate;
 use crate::bridge::ffi;
 
 static SESSION: OnceLock<Mutex<AppSession>> = OnceLock::new();
+static VERIFY_UI_MODE: AtomicBool = AtomicBool::new(false);
 
 fn session() -> &'static Mutex<AppSession> {
-    SESSION.get_or_init(|| Mutex::new(AppSession::new()))
+    SESSION.get_or_init(|| {
+        if VERIFY_UI_MODE.load(Ordering::Relaxed) {
+            Mutex::new(AppSession::new())
+        } else {
+            Mutex::new(AppSession::with_local_storage())
+        }
+    })
 }
 
 fn severity_to_str(sev: Severity) -> String {
@@ -141,6 +149,7 @@ fn build_snapshot(guard: &AppSession) -> ffi::SessionSnapshot {
                 uid: user.uid,
                 user_id: user.user_id.clone(),
                 name: user.name.clone(),
+                full_legal_name: backup.full_legal_name(&user.user_id).to_string(),
                 privilege: user.privilege,
                 role_label: role_label(user.privilege),
                 password: user.password.clone(),
@@ -434,6 +443,7 @@ pub fn rust_add_employee(
     uid: u16,
     user_id: &str,
     name: &str,
+    full_legal_name: &str,
     privilege: u8,
     password: &str,
     card_str: &str,
@@ -461,7 +471,7 @@ pub fn rust_add_employee(
         }
     };
 
-    match guard.add_user(record) {
+    match guard.add_user_with_legal_name(record, full_legal_name) {
         Ok(()) => ffi::ActionResult {
             ok: true,
             message: "Employee added.".to_string(),
@@ -481,6 +491,7 @@ pub fn rust_edit_employee(
     original_uid: u16,
     user_id: &str,
     name: &str,
+    full_legal_name: &str,
     privilege: u8,
     password: &str,
     card_str: &str,
@@ -515,7 +526,7 @@ pub fn rust_edit_employee(
         }
     };
 
-    match guard.edit_user(original_uid, record) {
+    match guard.edit_user_with_legal_name(original_uid, record, full_legal_name) {
         Ok(()) => ffi::ActionResult {
             ok: true,
             message: "Employee updated.".to_string(),
@@ -824,6 +835,7 @@ pub fn rust_get_dtr_snapshot(
             total_punches: 0,
             filtered_punches_count: 0,
             issue_count: 1,
+            available_months: Vec::new(),
             daily_rows: Vec::new(),
             issues: Vec::new(),
         };
@@ -840,10 +852,23 @@ pub fn rust_get_dtr_snapshot(
             total_punches: 0,
             filtered_punches_count: 0,
             issue_count: 0,
+            available_months: Vec::new(),
             daily_rows: Vec::new(),
             issues: Vec::new(),
         };
     };
+
+    let available_months: Vec<ffi::DtrMonthOptionItem> = available_dtr_months(att)
+        .into_iter()
+        .map(|m| ffi::DtrMonthOptionItem {
+            ym_key: m.ym_key,
+            label: m.label,
+            clean_label: m.clean_label,
+            start_date: m.start_date,
+            end_date: m.end_date,
+            is_upcoming: m.is_upcoming,
+        })
+        .collect();
 
     let from = parse_optional_date(from_date);
     let to = parse_optional_date(to_date);
@@ -918,6 +943,7 @@ pub fn rust_get_dtr_snapshot(
         total_punches,
         filtered_punches_count,
         issue_count,
+        available_months,
         daily_rows,
         issues,
     }
@@ -1098,7 +1124,7 @@ pub fn rust_export_dtr_raw_xlsx(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn rust_export_dpwh_dtr_xlsx(
+pub fn rust_export_dpwh_dtr_folder(
     from_date: &str,
     to_date: &str,
     query: &str,
@@ -1106,13 +1132,13 @@ pub fn rust_export_dpwh_dtr_xlsx(
     auto_half_day: bool,
     weekend_as_ot: bool,
     auto_extra_punch_ot: bool,
-    target_path: &str,
+    target_dir: &str,
 ) -> ffi::ActionResult {
     let guard = session().lock().expect("session lock");
     let Some(att) = &guard.attlog else {
         return ffi::ActionResult {
             ok: false,
-            message: "Load an attendance log file before generating a DPWH DTR workbook."
+            message: "Load an attendance log file before exporting DPWH DTR files."
                 .to_string(),
             backup_path: String::new(),
             saved_path: String::new(),
@@ -1131,16 +1157,26 @@ pub fn rust_export_dpwh_dtr_xlsx(
         issues_only,
         rules,
     );
-    match export_dpwh_dtr_xlsx(&report.daily_rows, Path::new(target_path)) {
-        Ok(sheet_count) => ffi::ActionResult {
-            ok: true,
-            message: format!(
-                "Generated DPWH DTR workbook with {sheet_count} employee sheet{} at {target_path}.",
-                if sheet_count == 1 { "" } else { "s" }
-            ),
-            backup_path: String::new(),
-            saved_path: target_path.to_string(),
-        },
+    match export_dpwh_dtr_folder(&report.daily_rows, Path::new(target_dir)) {
+        Ok(res) => {
+            let month_note = if res.month_count > 1 {
+                format!(" across {} months", res.month_count)
+            } else {
+                String::new()
+            };
+            ffi::ActionResult {
+                ok: true,
+                message: format!(
+                    "Exported {} DPWH DTR file{} for {} employee{}{month_note} into {target_dir}.",
+                    res.file_count,
+                    if res.file_count == 1 { "" } else { "s" },
+                    res.employee_count,
+                    if res.employee_count == 1 { "" } else { "s" },
+                ),
+                backup_path: String::new(),
+                saved_path: target_dir.to_string(),
+            }
+        }
         Err(err) => ffi::ActionResult {
             ok: false,
             message: err.to_string(),
@@ -1321,6 +1357,7 @@ pub fn rust_export_diagnostic_report(target_path: &str) -> ffi::ActionResult {
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if args.len() >= 2 && args[1] == "--verify-ui" {
+        VERIFY_UI_MODE.store(true, Ordering::Relaxed);
         let out_dir = args
             .get(2)
             .cloned()

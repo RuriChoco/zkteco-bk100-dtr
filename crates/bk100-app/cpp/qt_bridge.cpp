@@ -240,6 +240,7 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
     emp_dlg_loader->setProperty("targetUid", controller.nextSafeUid());
     emp_dlg_loader->setProperty("initUserId", controller.suggestedUserId());
     emp_dlg_loader->setProperty("initName", QStringLiteral("Test Employee"));
+    emp_dlg_loader->setProperty("initFullLegalName", QString());
     emp_dlg_loader->setProperty("active", true);
     pump();
     QObject* emp_dlg_obj = emp_dlg_loader->property("item").value<QObject*>();
@@ -266,19 +267,24 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
     }
     if (controller
             .addEmployee(controller.nextSafeUid(), QStringLiteral("500"),
-                         QStringLiteral("Administrator"), 14, QString(), QString(), 1)
+                         QStringLiteral("Administrator"), QString(), 14, QString(), QString(), 1)
             .value(QStringLiteral("ok"))
             .toBool()) {
         return fail("Expected addEmployee to reject Super Admin without passcode");
     }
     const int added_uid = controller.nextSafeUid();
-    if (!controller.addEmployee(added_uid, QStringLiteral("1001"), QStringLiteral("Maria Santos"),
+    if (!controller.addEmployee(added_uid, QStringLiteral("1001"), QStringLiteral("M. N. Penaflorida"),
+                                QStringLiteral("Maria Niño Peñaflorida-Santos"),
                                 0, QStringLiteral("4321"), QString(), 1)
              .value(QStringLiteral("ok"))
              .toBool()) {
         return fail("addEmployee failed");
     }
-    if (!controller.editEmployee(added_uid, QStringLiteral("1001"), QStringLiteral("Maria Santos II"),
+    if (emp_model->columnCount() != 6) {
+        return fail("Expected 6 columns in EmployeeModel (including Full Legal Name)");
+    }
+    if (!controller.editEmployee(added_uid, QStringLiteral("1001"), QStringLiteral("M. N. Penaflorida"),
+                                 QStringLiteral("Maria Niño Peñaflorida-Santos II"),
                                  14, QStringLiteral("4321"), QString(), 1)
              .value(QStringLiteral("ok"))
              .toBool()) {
@@ -350,6 +356,11 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
     if (!controller.loadAttlog(sample_att).value(QStringLiteral("ok")).toBool()) {
         return fail("loadAttlog failed on sample_attlog.dat");
     }
+    if (controller.dtrMonthOptions().size() < 3 ||
+        controller.dtrSelectedMonthIndex() != 1 ||
+        controller.dtrLatestMonthLabel() != QLatin1String("December 2026")) {
+        return fail("Expected dtrMonthOptions with upcoming next month + December 2026 selected");
+    }
     auto* dtr_model = qobject_cast<DtrModel*>(controller.dtrModel());
     if (dtr_model->rowCount() != 5) {
         return fail("Expected 5 daily DTR rows from sample_attlog.dat");
@@ -358,11 +369,18 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
     if (controller.dtrEmployeeIndexOptions().size() < 3) {
         return fail("Expected employee index options to populate from attlog");
     }
-    controller.refreshDtr(QString(), QString(), QString(), 1, false);
+    controller.refreshDtr(1, QString(), 1, false);
     if (dtr_model->rowCount() < 1) {
         return fail("Employee index filter returned 0 rows");
     }
-    controller.refreshDtr(QString(), QString(), QString(), 0, false);
+    // Check upcoming month state (index 0: January 2027 (No records yet)) and restore December 2026
+    controller.refreshDtr(0, QString(), 0, false);
+    if (!controller.dtrSelectedMonthIsUpcoming() || dtr_model->rowCount() != 0) {
+        return fail("Expected upcoming month selection to report upcoming=true with 0 rows");
+    }
+    pump();
+    window->grabWindow().save(out_path + QStringLiteral("/16_schedule_upcoming_month.png"));
+    controller.refreshDtr(1, QString(), 0, false);
     pump();
     window->grabWindow().save(out_path + QStringLiteral("/04_schedule.png"));
     if (auto* dtr_table = window->findChild<QObject*>(QStringLiteral("dtrTable"))) {
@@ -383,15 +401,16 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
             }
         }
     }
-    std::cout << "PASS: Schedule Time Data -> 5 daily rows, sort, employee index, and auto-fit columns verified\n";
+    std::cout << "PASS: Schedule Time Data -> Month filter, upcoming month notice, sort, and employee index verified\n";
 
-    // Navigate to Export and verify CSV + XLSX generation
+    // Navigate to Export and verify CSV + XLSX + bulk DPWH folder generation
     window->setProperty("currentScreen", QStringLiteral("export"));
     pump();
     window->grabWindow().save(out_path + QStringLiteral("/05_export.png"));
     const fs::path out_csv = temp_dir / "employees.csv";
     const fs::path out_xlsx = temp_dir / "dtr_daily.xlsx";
-    const fs::path out_dpwh = temp_dir / "dpwh_official_dtr.xlsx";
+    const fs::path out_dpwh_dir = temp_dir / "dpwh_bulk_export";
+    const fs::path out_dpwh_sample = out_dpwh_dir / "1-Sample User-2026-12-DPWH-DTR.xlsx";
     const fs::path out_xls_tmpl = temp_dir / "blank_dtr.xls";
     if (!controller
              .exportData(QStringLiteral("employees"), QStringLiteral("csv"),
@@ -411,11 +430,11 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
     }
     if (!controller
              .exportData(QStringLiteral("dpwh_dtr"), QStringLiteral("xlsx"),
-                         QString::fromStdString(out_dpwh.string()))
+                         QString::fromStdString(out_dpwh_dir.string()))
              .value(QStringLiteral("ok"))
              .toBool() ||
-        !fs::exists(out_dpwh) || fs::file_size(out_dpwh) == 0) {
-        return fail("DPWH official DTR XLSX export failed");
+        !fs::exists(out_dpwh_sample) || fs::file_size(out_dpwh_sample) == 0) {
+        return fail("DPWH bulk folder DTR XLSX export failed");
     }
     if (!controller
              .exportDpwhTemplateXls(QString::fromStdString(out_xls_tmpl.string()))
@@ -424,12 +443,12 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
         !fs::exists(out_xls_tmpl) || fs::file_size(out_xls_tmpl) != 112640) {
         return fail("Embedded DPWH blank template (.xls) export failed");
     }
-    // Copy sample generated DPWH DTR into out_path for visual inspection
+    // Copy one generated employee DPWH DTR into out_path for visual inspection
     fs::copy_file(
-        out_dpwh,
+        out_dpwh_sample,
         fs::path(out_path.toStdString()) / "sample_dpwh_dtr.xlsx",
         fs::copy_options::overwrite_existing);
-    std::cout << "PASS: Export screen -> CSV, XLSX, DPWH Official DTR, and embedded dtr.xls verified\n";
+    std::cout << "PASS: Export screen -> CSV, XLSX, bulk DPWH DTR folder, and embedded dtr.xls verified\n";
 
     // Navigate to Settings and verify device health, dark mode rendering, and diagnostic report
     window->setProperty("currentScreen", QStringLiteral("settings"));
@@ -464,8 +483,8 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
     pump();
     window->grabWindow().save(out_path + QStringLiteral("/11_employees_new_empty.png"));
     if (!controller
-             .addEmployee(1, QStringLiteral("100"), QStringLiteral("New Staff"), 0, QString(),
-                          QString(), 1)
+             .addEmployee(1, QStringLiteral("100"), QStringLiteral("New Staff"), QString(), 0,
+                          QString(), QString(), 1)
              .value(QStringLiteral("ok"))
              .toBool()) {
         return fail("addEmployee on new user.dat failed");
@@ -484,6 +503,7 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
             i,
             QString::number(100 + i),
             QStringLiteral("Scroll Check Staff %1").arg(i),
+            QString(),
             0,
             QString(),
             QString(),

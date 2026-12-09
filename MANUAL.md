@@ -59,7 +59,9 @@ Click **Open Employee Staff Data** from the Home screen. Here you can view, sear
 1. Click **Add Employee** (or double-click an existing employee row to edit them).
 2. Fill in the details:
    - **Employee ID:** the number the employee types on the machine keypad (must be unique for every person).
-   - **Employee Name:** the full name shown on the machine and on printed DTRs (up to 23 characters; the app counts this for you as you type).
+   - **Device Name:** the short name stored inside the BK100 Pro (`user.dat`, up to 23 characters). Avoid special characters like `Ñ` or `ñ` here because the machine screen cannot display them cleanly.
+   - **Full legal name is the same as Device Name:** keep this checked when the machine name is already their exact full name so you do not have to type it twice. Uncheck it if the employee has `Ñ`/`ñ` or a name longer than 23 characters.
+   - **Full Legal Name:** the complete legal name printed on DPWH `.xlsx` DTR forms and filenames (supports `Ñ`/`ñ` and long names; stored locally on your PC so your USB drive stays clean).
    - **Role:** choose **Employee** for regular staff, or **Super Admin** for the person allowed to open the machine's admin menu.
    - **Passcode:** optional for regular employees (up to 8 digits), **required for Super Admin** so nobody gets locked out of the machine.
    - **RFID Card #:** optional; leave blank if your office does not use ID cards.
@@ -70,9 +72,9 @@ Click **Open Employee Staff Data** from the Home screen. Here you can view, sear
 ### Importing or Exporting an Employee List (CSV Menu)
 
 Click the **CSV** button on the toolbar to open a compact menu:
-- **Import CSV...:** load a spreadsheet list of employees (`.csv` with `employee_id` and `name` columns). You will see a full preview of who will be added or updated before anything is changed.
-- **Export CSV...:** save your current employee list to a `.csv` file for Excel or office records.
-- **Save CSV Template...:** save a blank `.csv` file with the exact column headers ready for you to fill in.
+- **Import CSV...:** load a spreadsheet list of employees (`.csv` with `employee_id`, `name`, and optional `full_legal_name` columns). You will see a full preview of who will be added or updated before anything is changed.
+- **Export CSV...:** save your current employee list (including `full_legal_name`) to a `.csv` file for Excel or office records.
+- **Save CSV Template...:** save a blank `.csv` file with the exact column headers (`employee_id,name,full_legal_name,role,password,card,group`) ready for you to fill in.
 
 ### Removing Employees and Using Undo
 
@@ -94,7 +96,7 @@ Click **Open Schedule Time Data** from the Home screen, then click **Load Attend
 ![Schedule Time Data showing AM/PM and Overtime columns, warning banner, and filters](docs/manual/schedule-issues.png)
 
 - **Filter by Employee:** use the **Employee Index** dropdown to view just one person's daily logs, or type a name or ID in the search box.
-- **Filter by Date:** type a **From** and **To** date (for example `2026-12-01` to `2026-12-15`) and press `Enter`.
+- **Filter by Month & Year:** use the scrollable **Month** dropdown (`December 2026`, `November 2026`, `October 2026`, newest at the top, or `All Months`). The upcoming month appears at the top marked `(No records yet)` as a placeholder until you load a newer `*_attlog.dat` file with punches for that month.
 - **Sort Any Column:** click any column heading (like `Date`, `Name`, or `Hours`) to sort ascending or descending.
 
 ### Dealing with Attendance Issues (Yellow Warning Banner)
@@ -134,19 +136,20 @@ Click **Open Export** from the Home screen (or click **Export...** directly from
 ![Export Data screen showing DPWH Official DTR, Daily Summary, Raw Punches, and format choices](docs/manual/export.png)
 
 1. Under **1. Choose Data to Export**, pick what you need:
-   - **DPWH Official Daily Time Record (.xlsx, 1 sheet per employee):** creates a ready-to-print Excel workbook formatted to the DPWH 1st DEO DTR layout with the official seal and undertime calculations, giving every employee their own tab.
-   - **Employee Staff Data:** exports your staff directory.
+   - **DPWH Official Daily Time Record (1 .xlsx file per employee, saved to a folder):** generates one ready-to-print Excel file per employee per month using the DPWH 1st DEO DTR layout with the official seal, undertime calculations, and their **Full Legal Name**. Each file is named `<EmployeeID>-<FullLegalName>-<YYYY-MM>-DPWH-DTR.xlsx` (for example, `104-Ma. Concepcion Peñaflorida-2026-12-DPWH-DTR.xlsx`).
+   - **Employee Staff Data:** exports your staff directory (with both Device Name and Full Legal Name).
    - **Schedule Time Data - Daily Summary:** exports one row per employee per day, including OT AM/PM columns.
    - **Schedule Time Data - Raw Punches:** exports every individual scan timestamp.
-2. Under **2. Choose File Format**, pick **CSV (.csv)** or **Excel Workbook (.xlsx)** (DPWH Official DTR always saves as `.xlsx`).
-3. Click the blue **Export** / **Generate DPWH DTR** button and choose where to save the file.
-4. Need an empty official form? Click **Save Blank DPWH Template (.xls)...** at the bottom left to save a clean copy of the blank template.
+2. When exporting attendance data, choose which **Attendance Month** you want to export right inside Step 1 (or choose `All Months`).
+3. Under **2. Choose File Format**, pick **CSV (.csv)** or **Excel Workbook (.xlsx)** (DPWH Official DTR always saves as `.xlsx` files).
+4. Click **Select Folder & Export DPWH DTRs...** (or **Export Excel/CSV...**) and choose the destination folder or file.
+5. Need an empty official form? Click **Save Blank DPWH Template (.xls)...** at the bottom left to save a clean copy of the blank template.
 
 ## 7. Common Problems and Quick Solutions
 
 - **"Employee ID is already assigned..." (Red error):** Two employees cannot share the same ID number. Change the Employee ID to an unused number and the red error will turn green.
 - **"Super Admin requires a numeric passcode":** Pick a 4-to-8-digit passcode in the Passcode box before saving a Super Admin.
-- **"Name exceeds 23 bytes":** The BK100 Pro hardware only stores 23 characters for a name. Shorten a middle name to an initial (for example, `Dela Cruz, Juan P.`).
+- **"Device Name exceeds 23 bytes" or name contains `Ñ`/`ñ`:** Shorten **Device Name** to plain ASCII letters under 23 characters for the machine screen (for example `Penaflorida, M. C.`), uncheck **Full legal name is the same as Device Name**, and type the complete name with `Ñ`/`ñ` in **Full Legal Name** for DPWH `.xlsx` exports.
 - **"I deleted the wrong person!":** Click **Undo** (or press `Ctrl+Z`) right away. If you already saved to USB, open **Settings > Open Folder** next to Local Backup Folder to recover your previous `user.dat` backup.
 - **"The BK100 Pro says no file found on USB" or cannot read the USB drive:** Make sure `user.dat` is directly in the main USB folder (not inside a subfolder), then follow the USB flash drive troubleshooting steps below.
 - **"Where is the Technical Details button for?":** Regular HR and office staff do not need to open it. It is only for IT staff checking internal slot numbers or raw machine bytes.
@@ -283,10 +286,10 @@ I-click ang **Open Employee Staff Data** mula sa Home screen.
 
 ![Screen ng Employee Staff Data](docs/manual/employees.png)
 
-- **Pagdagdag o Pag-edit ng Empleyado:** I-click ang **Add Employee** (o i-double-click ang pangalan sa table para i-edit). Ilagay ang **Employee ID** (hindi dapat magkapareho), **Employee Name** (hanggang 23 letra), at **Role** (**Employee** o **Super Admin**). Kapag **Super Admin**, kailangan ng numeric **Passcode** (hanggang 8 numero) para hindi ma-lock ang machine. Hintayin ang berdeng mensahe na `[Ready] No conflicts found.` bago i-save.
+- **Pagdagdag o Pag-edit ng Empleyado:** I-click ang **Add Employee** (o i-double-click ang pangalan sa table para i-edit). Ilagay ang **Employee ID** (hindi dapat magkapareho), **Device Name** (maikling ASCII na pangalan sa machine, hanggang 23 letra at iwasan ang `Ñ`/`ñ` sa machine), at **Role** (**Employee** o **Super Admin**). Hayaang naka-check ang **Full legal name is the same as Device Name** kung pareho lang ang pangalan para hindi na mag-type nang dalawang beses, o i-uncheck ito para ilagay ang kumpletong **Full Legal Name** (tumatanggap ng `Ñ`/`ñ` at mahahabang pangalan para sa DPWH `.xlsx` export). Kapag **Super Admin**, kailangan ng numeric **Passcode** (hanggang 8 numero). Hintayin ang berdeng mensahe na `[Ready] No conflicts found.` bago i-save.
 - **Pag-import at Pag-export ng CSV:** I-click ang **CSV** dropdown button sa toolbar:
-  - **Import CSV...** para magpasok ng maramihang pangalan mula sa `.csv` file (may preview muna bago isama).
-  - **Export CSV...** para i-save ang kasalukuyang listahan sa `.csv`.
+  - **Import CSV...** para magpasok ng maramihang pangalan mula sa `.csv` file (sumusuporta sa `employee_id`, `name`, at opsyonal na `full_legal_name`; may preview muna bago isama).
+  - **Export CSV...** para i-save ang kasalukuyang listahan (kasama ang `full_legal_name`) sa `.csv`.
   - **Save CSV Template...** para kumuha ng blangkong template na may tamang column names.
 - **Pagbura at Pagbawi (Undo):** Piliin ang empleyado (maaaring gumamit ng `Ctrl` o `Shift` para pumili ng marami) at i-click ang **Remove**. Kapag nagkamali, i-click lang ang **Undo** (`Ctrl+Z`).
 - **Pag-save sa USB Drive:** Kapag tapos na at `0 problems` ang nakikita sa ibaba, i-click ang asul na **Save to USB Drive**. Awtomatikong nagtatabi ang app ng backup copy sa computer bago nito palitan ang `user.dat` sa USB drive.
@@ -297,7 +300,7 @@ I-click ang **Open Schedule Time Data**, pagkatapos ay i-click ang **Load Attend
 
 ![Screen ng Schedule Time Data na may mga warning](docs/manual/schedule-issues.png)
 
-- Gamitin ang **Employee Index** para tingnan ang log ng isang partikular na empleyado, o ilagay ang petsa sa **From** at **To**.
+- Gamitin ang **Employee Index** para tingnan ang log ng isang partikular na empleyado, o pumili ng buwan at taon sa **Month** dropdown (`December 2026`, `November 2026`, pinakabago sa itaas, o `All Months`). Ang susunod na buwan (`No records yet`) ay lilitaw din kapag nag-load ka ng mas bagong `*_attlog.dat` file mula sa USB.
 - **Pag-ayos ng mga Problema sa Punch:** Kapag may dilaw na babala sa itaas, i-click ang **Show Issues Only**:
   - **[Warning] Missing IN/OUT:** May nakalimutang pag-scan (halimbawa, nag-IN sa umaga pero hindi nag-OUT sa hapon). I-verify muna ito sa empleyado o logbook.
   - **[Warning] Duplicate tap:** Dalawang beses na magkasunod na nag-scan sa loob ng ilang minuto. Paalala ito upang makita ang tamang oras ng pasok at labas.
@@ -316,14 +319,14 @@ Buksan ang **Settings** mula sa Home screen upang baguhin ang tema (**Light** / 
 ## 6. Pag-export ng DPWH Official DTR
 
 Buksan ang **Export** mula sa Home screen (o i-click ang **Export...** sa Schedule Time Data):
-1. Piliin ang **DPWH Official Daily Time Record (.xlsx, 1 sheet per employee)** para gumawa ng Excel file na naka-ayos na sa pormat ng DPWH (isang sheet bawat empleyado, may seal at kalkulasyon ng undertime). Maaari ring pumili ng Daily Summary, Raw Punches, o Employee Staff Data.
-2. I-click ang asul na button sa kanang ibaba at piliin kung saan ise-save.
+1. Piliin ang **DPWH Official Daily Time Record (1 .xlsx file per employee, saved to a folder)** at piliin ang **Attendance Month** na ie-export. Gumagawa ito ng hiwalay na Excel file para sa bawat empleyado at buwan gamit ang kanilang **Full Legal Name** sa format na `<EmployeeID>-<FullLegalName>-<YYYY-MM>-DPWH-DTR.xlsx`, may seal at kalkulasyon ng undertime. Maaari ring pumili ng Daily Summary, Raw Punches, o Employee Staff Data.
+2. I-click ang **Select Folder & Export DPWH DTRs...** sa kanang ibaba at piliin ang folder kung saan ilalagay ang lahat ng `.xlsx` files.
 3. Kung kailangan mo ng blangkong porma, i-click ang **Save Blank DPWH Template (.xls)...**.
 
 ## 7. Mabilisang Solusyon sa Karaniwang Problema
 
 - **Dobleng Employee ID:** Palitan ang ID ng numerong hindi pa ginagamit.
-- **Masyadong mahaba ang pangalan:** Hanggang 23 letra lang ang kasya sa BK100 Pro; gawing inisyal ang gitnang pangalan.
+- **Masyadong mahaba ang pangalan o may `Ñ`/`ñ`:** Hanggang 23 ASCII na letra lang ang kasya sa **Device Name** ng BK100 Pro; paikliin ito (halimbawa `Penaflorida, M. C.`), i-uncheck ang **Full legal name is the same as Device Name**, at ilagay ang buong pangalan na may `Ñ`/`ñ` sa **Full Legal Name** para sa mga DPWH `.xlsx` file.
 - **Nabura ang maling empleyado:** I-click agad ang **Undo** (`Ctrl+Z`). Kung na-save na sa USB, buksan ang **Settings > Open Folder** sa Local Backup Folder para kunin ang lumang backup ng `user.dat`.
 - **Hindi mabasa ng machine ang USB:** Tiyaking nasa pinakalabas na folder ng USB ang `user.dat`, pagkatapos ay sundin ang mga hakbang sa ibaba.
 
@@ -416,10 +419,10 @@ Pindota ang **Open Employee Staff Data** gikan sa Home screen.
 
 ![Screen sa Employee Staff Data](docs/manual/employees.png)
 
-- **Pagdugang o Pag-usab sa Empleyado:** Pindota ang **Add Employee** (o i-double-click ang ngalan sa lamesa aron usbon). Isulat ang **Employee ID** (kinahanglan walay kapareha), **Employee Name** (hangtod 23 ka letra), ug **Role** (**Employee** o **Super Admin**). Kung **Super Admin**, kinahanglan naay **Passcode** nga numero (hangtod 8 ka digits) aron dili ma-lock ang machine. Tan-awa nga berde ang mensahe (`[Ready] No conflicts found.`) una i-save.
+- **Pagdugang o Pag-usab sa Empleyado:** Pindota ang **Add Employee** (o i-double-click ang ngalan sa lamesa aron usbon). Isulat ang **Employee ID** (kinahanglan walay kapareha), **Device Name** (mubo nga ASCII nga ngalan sa machine, hangtod 23 ka letra ug likayi ang `Ñ`/`ñ` sa machine), ug **Role** (**Employee** o **Super Admin**). Pasagdi nga naka-check ang **Full legal name is the same as Device Name** kung pareho ra ang ngalan aron dili magbalik-balik ug type, o i-uncheck kini aron isulat ang kompleto nga **Full Legal Name** (modawat ug `Ñ`/`ñ` ug taas nga ngalan para sa DPWH `.xlsx` export). Kung **Super Admin**, kinahanglan naay **Passcode** nga numero (hangtod 8 ka digits). Tan-awa nga berde ang mensahe (`[Ready] No conflicts found.`) una i-save.
 - **Pag-import ug Pag-export ug CSV:** Pindota ang **CSV** dropdown button sa ibabaw:
-  - **Import CSV...** aron magpasulod ug daghang ngalan gikan sa `.csv` file (makita una ang preview una kini madugang).
-  - **Export CSV...** aron i-save ang listahan sa mga empleyado ngadto sa `.csv`.
+  - **Import CSV...** aron magpasulod ug daghang ngalan gikan sa `.csv` file (mosuporta ug `employee_id`, `name`, ug opsyonal nga `full_legal_name`; makita una ang preview una kini madugang).
+  - **Export CSV...** aron i-save ang listahan sa mga empleyado (lakip ang `full_legal_name`) ngadto sa `.csv`.
   - **Save CSV Template...** aron makakuha ug blangko nga template nga andam na sulatan.
 - **Pagtangtang ug Pagbawi (Undo):** Pilia ang empleyado (pwede mogamit ug `Ctrl` o `Shift` kung daghan) ug pindota ang **Remove**. Kung nasayop ka, pindota lang ang **Undo** (`Ctrl+Z`).
 - **Pag-save Balik sa USB Drive:** Kung `0 problems` na ang nakasulat sa ubos, pindota ang asul nga **Save to USB Drive**. Awtomatiko nga maghimo ug backup copy ang app sa computer una niini ilisan ang `user.dat` sa USB drive.
@@ -430,7 +433,7 @@ Pindota ang **Open Schedule Time Data**, dayon pindota ang **Load Attendance Fil
 
 ![Screen sa Schedule Time Data nga naay mga warning](docs/manual/schedule-issues.png)
 
-- Gamita ang **Employee Index** aron tan-awon ang oras sa usa lang ka empleyado, o isulat ang petsa sa **From** ug **To**.
+- Gamita ang **Employee Index** aron tan-awon ang oras sa usa lang ka empleyado, o pilia ang bulan ug tuig sa **Month** dropdown (`December 2026`, `November 2026`, pinakabag-o sa ibabaw, o `All Months`). Ang sunod nga bulan (`No records yet`) makita gihapon inig load nimo ug bag-ong `*_attlog.dat` file gikan sa USB.
 - **Pagsulbad sa mga Problema sa Punch:** Kung naay dalag (yellow) nga pahimangno sa ibabaw, pindota ang **Show Issues Only**:
   - **[Warning] Missing IN/OUT:** Naay nakalimtan nga pag-scan (pananglitan, naka-IN sa buntag pero wala naka-OUT sa hapon). Susiha kini uban sa empleyado o sa logbook.
   - **[Warning] Duplicate tap:** Kaduha nagtap ang empleyado sulod sa pipila ka minuto. Pahinumdom kini aron masiguro ang saktong oras.
@@ -449,14 +452,14 @@ Ablihi ang **Settings** gikan sa Home screen aron usbon ang **Light / Dark** the
 ## 6. Pag-export ug DPWH Official DTR
 
 Ablihi ang **Export** gikan sa Home screen (o pindota ang **Export...** sa Schedule Time Data):
-1. Pilia ang **DPWH Official Daily Time Record (.xlsx, 1 sheet per employee)** aron makahimo ug Excel file nga naka-pormat na para sa DPWH (usa ka sheet matag empleyado, naay seal ug undertime). Pwede sab ka mopili ug Daily Summary, Raw Punches, o Employee Staff Data.
-2. Pindota ang asul nga button sa ubos ug pilia asa nimo i-save.
+1. Pilia ang **DPWH Official Daily Time Record (1 .xlsx file per employee, saved to a folder)** ug pilia ang **Attendance Month** nga i-export. Maghimo kini ug tagsa ka Excel file matag empleyado ug bulan gamit ang ilang **Full Legal Name** nga naka-pormat ug `<EmployeeID>-<FullLegalName>-<YYYY-MM>-DPWH-DTR.xlsx`, naay seal ug undertime. Pwede sab ka mopili ug Daily Summary, Raw Punches, o Employee Staff Data.
+2. Pindota ang **Select Folder & Export DPWH DTRs...** sa ubos ug pilia ang folder asa ibutang ang tanan `.xlsx` files.
 3. Kung nanginahanglan ka ug blangko nga porma, pindota ang **Save Blank DPWH Template (.xls)...**.
 
 ## 7. Kasagaran nga Problema ug Solusyon
 
 - **Kapareha nga Employee ID:** Ilisi ang ID ug numero nga wala pa gigamit.
-- **Taas ra kaayo ang ngalan:** 23 ka letra ra ang masulod sa BK100 Pro; himoang inisyal ang tunga nga ngalan.
+- **Taas ra kaayo ang ngalan o naay `Ñ`/`ñ`:** 23 ka ASCII nga letra ra ang masulod sa **Device Name** sa BK100 Pro; muboa kini (sama sa `Penaflorida, M. C.`), i-uncheck ang **Full legal name is the same as Device Name**, ug isulat ang tibuok nga ngalan nga naay `Ñ`/`ñ` sa **Full Legal Name** para sa DPWH `.xlsx` exports.
 - **Nasayop ug tangtang ug empleyado:** Pindota dayon ang **Undo** (`Ctrl+Z`). Kung na-save na sa USB, ablihi ang **Settings > Open Folder** sa Local Backup Folder aron kuhaon ang karaan nga backup sa `user.dat`.
 - **Dili makita sa machine ang file sa USB:** Siguruha nga naa sa pinakagawas nga folder sa USB ang `user.dat`, dayon sunda ang mga lakang sa ubos.
 
@@ -549,10 +552,10 @@ Hace click na **Open Employee Staff Data** desde el Home screen.
 
 ![Screen del Employee Staff Data](docs/manual/employees.png)
 
-- **Aumenta o Cambia Empleado:** Hace click na **Add Employee** (o hace double-click na nombre na tabla para cambia). Pone el **Employee ID** (debe no hay igual), **Employee Name** (hasta 23 letra lang), y **Role** (**Employee** o **Super Admin**). Si **Super Admin**, necesita pone **Passcode** de mga numero (hasta 8 numero) para no queda sarado el menu del machine. Mira que verde el mensaje (`[Ready] No conflicts found.`) antes guarda.
+- **Aumenta o Cambia Empleado:** Hace click na **Add Employee** (o hace double-click na nombre na tabla para cambia). Pone el **Employee ID** (debe no hay igual), **Device Name** (corto ASCII nombre na machine, hasta 23 letra lang y evita el `Ñ`/`ñ` na machine), y **Role** (**Employee** o **Super Admin**). Deja con check el **Full legal name is the same as Device Name** si igual lang el nombre para no necesita escribe dos veces, o quita el check si hay pone el completo **Full Legal Name** (ta acepta `Ñ`/`ñ` y largo mga nombre para na DPWH `.xlsx` export). Si **Super Admin**, necesita pone **Passcode** de mga numero (hasta 8 numero). Mira que verde el mensaje (`[Ready] No conflicts found.`) antes guarda.
 - **Importa y Exporta CSV:** Hace click na **CSV** dropdown button arriba:
-  - **Import CSV...** para entra mucho nombre desde un `.csv` file (puede tu mira el preview antes cambia el lista).
-  - **Export CSV...** para guarda el lista de mga empleado como `.csv`.
+  - **Import CSV...** para entra mucho nombre desde un `.csv` file (ta suporta `employee_id`, `name`, y opcional `full_legal_name`; puede tu mira el preview antes cambia el lista).
+  - **Export CSV...** para guarda el lista de mga empleado (con `full_legal_name`) como `.csv`.
   - **Save CSV Template...** para guarda un blanko template con el exacto mga column listo para llena.
 - **Borra y Volve (Undo):** Escoge el empleado (puede usa `Ctrl` o `Shift` para escoge mucho) y hace click na **Remove**. Si acaso ya equivoca tu, hace click lang na **Undo** (`Ctrl+Z`).
 - **Guarda Volve na USB Drive:** Cuando ya acaba y ta dice `0 problems` abajo, hace click na azul **Save to USB Drive**. El app automatico ta guarda backup copy na computer antes cambia el `user.dat` na USB drive.
@@ -563,7 +566,7 @@ Hace click na **Open Schedule Time Data**, despues hace click na **Load Attendan
 
 ![Screen del Schedule Time Data con mga warning](docs/manual/schedule-issues.png)
 
-- Usa el **Employee Index** para mira el oras de un empleado lang, o escribe fecha na **From** y **To**.
+- Usa el **Employee Index** para mira el oras de un empleado lang, o escoge mes y año na **Month** dropdown (`December 2026`, `November 2026`, el pinaka-reciente arriba, o `All Months`). El siguiente mes (`No records yet`) hay aparece dayon cuando carga tu mas nuevo `*_attlog.dat` file desde el USB.
 - **Como Arregla Problema na Punch:** Cuando tiene amarillo aviso arriba, hace click na **Show Issues Only**:
   - **[Warning] Missing IN/OUT:** Tiene scan que ya olvida el empleado (por ejemplo, ya scan AM In pero no ya scan PM Out). Chekea con el empleado o na logbook antes finaliza el DTR.
   - **[Warning] Duplicate tap:** Dos veces ya scan sunod-sunod adentro de cuantos minuto. Aviso este para claro el husto oras de entrada y salida.
@@ -582,14 +585,14 @@ Abri el **Settings** desde el Home screen para cambia tema (**Light** / **Dark**
 ## 6. Como Exporta el DPWH Official DTR
 
 Abri el **Export** desde el Home screen (o hace click na **Export...** na Schedule Time Data):
-1. Escoge **DPWH Official Daily Time Record (.xlsx, 1 sheet per employee)** para hace Excel file listo para imprimi na pormat del DPWH (un sheet cada empleado, con seal y cuenta de undertime). Puede tambien escoge Daily Summary, Raw Punches, o Employee Staff Data.
-2. Hace click na azul button abajo na derecha y escoge donde guarda el file.
+1. Escoge **DPWH Official Daily Time Record (1 .xlsx file per employee, saved to a folder)** y escoge el **Attendance Month** que quiere tu exporta. Ta crea este un separado Excel file para cada empleado y mes usando su **Full Legal Name** como `<EmployeeID>-<FullLegalName>-<YYYY-MM>-DPWH-DTR.xlsx`, con seal y cuenta de undertime. Puede tambien escoge Daily Summary, Raw Punches, o Employee Staff Data.
+2. Hace click na **Select Folder & Export DPWH DTRs...** abajo na derecha y escoge el folder donde hay guarda todo el `.xlsx` files.
 3. Si necesita tu blanko porma, hace click na **Save Blank DPWH Template (.xls)...**.
 
 ## 7. Comun Problema y Pronto Solucion
 
 - **Igual Employee ID:** Cambia el ID con un numero que no hay pa ta usa.
-- **Muy largo el nombre:** Hasta 23 letra lang ta cabe na BK100 Pro; hace inicial el middle name.
+- **Muy largo el nombre o tiene `Ñ`/`ñ`:** Hasta 23 ASCII letra lang ta cabe na **Device Name** del BK100 Pro; acorta ese (por ejemplo `Penaflorida, M. C.`), quita el check na **Full legal name is the same as Device Name**, y pone el completo nombre con `Ñ`/`ñ` na **Full Legal Name** para na mga DPWH `.xlsx` export.
 - **Ya borra mali empleado:** Hace click dayon na **Undo** (`Ctrl+Z`). Si ya guarda ya na USB, abri **Settings > Open Folder** na Local Backup Folder para saca el antiguo backup del `user.dat`.
 - **No ta puede lee el machine el USB:** Asegura que el `user.dat` esta directamente na principal folder del USB (no adentro de otro folder), despues segui el mga paso abajo.
 

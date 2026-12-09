@@ -35,6 +35,7 @@ Item {
             empDialogLoader.targetUid = selectedEmployee.uid
             empDialogLoader.initUserId = selectedEmployee.userId
             empDialogLoader.initName = selectedEmployee.name
+            empDialogLoader.initFullLegalName = selectedEmployee.fullLegalName || ""
             empDialogLoader.initPriv = selectedEmployee.privilege
             empDialogLoader.initPass = selectedEmployee.password
             empDialogLoader.initCard = selectedEmployee.card > 0 ? String(selectedEmployee.card) : ""
@@ -44,6 +45,7 @@ Item {
             empDialogLoader.targetUid = appController.nextSafeUid
             empDialogLoader.initUserId = appController.suggestedUserId
             empDialogLoader.initName = ""
+            empDialogLoader.initFullLegalName = ""
             empDialogLoader.initPriv = 0
             empDialogLoader.initPass = ""
             empDialogLoader.initCard = ""
@@ -129,17 +131,19 @@ Item {
     }
 
     function computeEmployeeColumnWidth(col) {
-        const usable = Math.max(560, Math.floor(empTable.width) - 4)
-        const w0 = Math.max(96, Math.min(150, Math.round(usable * 0.12)))
-        const w2 = Math.max(100, Math.min(160, Math.round(usable * 0.13)))
-        const w3 = Math.max(135, Math.min(220, Math.round(usable * 0.18)))
-        const w4 = Math.max(130, Math.min(280, Math.round(usable * 0.21)))
-        const w1 = Math.max(160, usable - w0 - w2 - w3 - w4)
+        const usable = Math.max(580, Math.floor(empTable.width) - 5)
+        const w0 = Math.max(88, Math.min(130, Math.round(usable * 0.10)))
+        const w1 = Math.max(130, Math.min(240, Math.round(usable * 0.21)))
+        const w3 = Math.max(92, Math.min(135, Math.round(usable * 0.11)))
+        const w4 = Math.max(125, Math.min(190, Math.round(usable * 0.16)))
+        const w5 = Math.max(115, Math.min(220, Math.round(usable * 0.15)))
+        const w2 = Math.max(150, usable - w0 - w1 - w3 - w4 - w5)
         if (col === 0) return w0
         if (col === 1) return w1
         if (col === 2) return w2
         if (col === 3) return w3
-        return w4
+        if (col === 4) return w4
+        return w5
     }
 
     function syncEmployeeTableLayout() {
@@ -510,7 +514,7 @@ Item {
                             leftPadding: 8
                             rightPadding: 8
                             highlighted: isSelected
-                            palette.buttonText: (column === 4 && !isSelected)
+                            palette.buttonText: (column === 5 && !isSelected)
                                                 ? (hasError
                                                    ? Theme.errorFg
                                                    : (hasWarning ? Theme.warningFg : root.palette.text))
@@ -666,6 +670,7 @@ Item {
         property int targetUid: 1
         property string initUserId: ""
         property string initName: ""
+        property string initFullLegalName: ""
         property int initPriv: 0
         property string initPass: ""
         property string initCard: ""
@@ -678,6 +683,7 @@ Item {
                 item.uidValue = targetUid
                 item.initialUserId = initUserId
                 item.initialName = initName
+                item.initialFullLegalName = initFullLegalName
                 item.initialPrivilege = initPriv
                 item.initialPassword = initPass
                 item.initialCard = initCard
@@ -689,11 +695,11 @@ Item {
         Connections {
             target: empDialogLoader.item
             ignoreUnknownSignals: true
-            function onSubmitted(uid, userId, name, privilege, password, cardStr, group) {
+            function onSubmitted(uid, userId, name, fullLegalName, privilege, password, cardStr, group) {
                 if (empDialogLoader.isEditMode) {
-                    appController.editEmployee(uid, userId, name, privilege, password, cardStr, group)
+                    appController.editEmployee(uid, userId, name, fullLegalName, privilege, password, cardStr, group)
                 } else {
-                    appController.addEmployee(uid, userId, name, privilege, password, cardStr, group)
+                    appController.addEmployee(uid, userId, name, fullLegalName, privilege, password, cardStr, group)
                 }
             }
             function onClosed() {

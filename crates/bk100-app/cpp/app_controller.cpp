@@ -365,13 +365,36 @@ void AppController::detectDrives() {
     drive_list_model_.setRows(rust_detect_usb_drives());
 }
 
-QVariantMap AppController::loadFolder(const QString& folder) {
-    const ActionResult res = rust_load_folder(folder.toStdString());
+void AppController::resetDtrFilters() {
     dtr_from_date_.clear();
     dtr_to_date_.clear();
     dtr_query_.clear();
     dtr_employee_index_ = 0;
     dtr_issues_only_ = false;
+    dtr_selected_month_index_ = 0;
+    dtr_selected_month_is_upcoming_ = false;
+    dtr_selected_month_label_.clear();
+}
+
+void AppController::applySelectedMonthIndex(int month_index) {
+    if (month_index < 0 || month_index >= dtr_month_options_.size()) {
+        dtr_selected_month_index_ = 0;
+        dtr_from_date_.clear();
+        dtr_to_date_.clear();
+        dtr_selected_month_is_upcoming_ = false;
+        dtr_selected_month_label_.clear();
+        return;
+    }
+    dtr_selected_month_index_ = month_index;
+    dtr_from_date_ = dtr_month_starts_[month_index];
+    dtr_to_date_ = dtr_month_ends_[month_index];
+    dtr_selected_month_is_upcoming_ = dtr_month_upcoming_[month_index];
+    dtr_selected_month_label_ = dtr_month_clean_labels_[month_index];
+}
+
+QVariantMap AppController::loadFolder(const QString& folder) {
+    const ActionResult res = rust_load_folder(folder.toStdString());
+    resetDtrFilters();
     refreshAllSnapshots(true);
     if (!res.ok) {
         setNotice(QStringLiteral("error"), r2q(res.message));
@@ -383,11 +406,7 @@ QVariantMap AppController::loadFolder(const QString& folder) {
 
 QVariantMap AppController::createNewUserDat(const QString& folder) {
     const ActionResult res = rust_create_new_user_dat(folder.toStdString());
-    dtr_from_date_.clear();
-    dtr_to_date_.clear();
-    dtr_query_.clear();
-    dtr_employee_index_ = 0;
-    dtr_issues_only_ = false;
+    resetDtrFilters();
     refreshAllSnapshots(true);
     setNotice(res.ok ? QStringLiteral("ready") : QStringLiteral("error"), r2q(res.message));
     return actionToMap(res);
@@ -406,11 +425,7 @@ QVariantMap AppController::reloadFolder() {
 
 void AppController::clearSession() {
     rust_clear_session();
-    dtr_from_date_.clear();
-    dtr_to_date_.clear();
-    dtr_query_.clear();
-    dtr_employee_index_ = 0;
-    dtr_issues_only_ = false;
+    resetDtrFilters();
     clearStatusNotice();
     refreshAllSnapshots(true);
 }
@@ -454,6 +469,7 @@ QVariantMap AppController::addEmployee(
     int uid,
     const QString& user_id,
     const QString& name,
+    const QString& full_legal_name,
     int privilege,
     const QString& password,
     const QString& card_str,
@@ -462,6 +478,7 @@ QVariantMap AppController::addEmployee(
         static_cast<std::uint16_t>(uid),
         user_id.toStdString(),
         name.toStdString(),
+        full_legal_name.toStdString(),
         static_cast<std::uint8_t>(privilege),
         password.toStdString(),
         card_str.toStdString(),
@@ -475,6 +492,7 @@ QVariantMap AppController::editEmployee(
     int original_uid,
     const QString& user_id,
     const QString& name,
+    const QString& full_legal_name,
     int privilege,
     const QString& password,
     const QString& card_str,
@@ -483,6 +501,7 @@ QVariantMap AppController::editEmployee(
         static_cast<std::uint16_t>(original_uid),
         user_id.toStdString(),
         name.toStdString(),
+        full_legal_name.toStdString(),
         static_cast<std::uint8_t>(privilege),
         password.toStdString(),
         card_str.toStdString(),
@@ -560,11 +579,7 @@ QVariantMap AppController::exportCsvTemplate(const QString& target_path) {
 
 QVariantMap AppController::loadAttlog(const QString& path) {
     const ActionResult res = rust_load_attlog(path.toStdString());
-    dtr_from_date_.clear();
-    dtr_to_date_.clear();
-    dtr_query_.clear();
-    dtr_employee_index_ = 0;
-    dtr_issues_only_ = false;
+    resetDtrFilters();
     refreshAllSnapshots(true);
     setNotice(res.ok ? QStringLiteral("ready") : QStringLiteral("error"), r2q(res.message));
     return actionToMap(res);
@@ -572,22 +587,26 @@ QVariantMap AppController::loadAttlog(const QString& path) {
 
 void AppController::clearAttlog() {
     rust_clear_attlog();
-    dtr_from_date_.clear();
-    dtr_to_date_.clear();
-    dtr_query_.clear();
-    dtr_employee_index_ = 0;
-    dtr_issues_only_ = false;
+    resetDtrFilters();
     refreshAllSnapshots(true);
 }
 
+void AppController::selectDtrMonth(int month_index) {
+    if (month_index < 0 || month_index >= dtr_month_options_.size()) {
+        return;
+    }
+    applySelectedMonthIndex(month_index);
+    refreshDtrSnapshot(false);
+}
+
 void AppController::refreshDtr(
-    const QString& from_date,
-    const QString& to_date,
+    int month_index,
     const QString& query,
     int employee_index,
     bool issues_only) {
-    dtr_from_date_ = from_date.trimmed();
-    dtr_to_date_ = to_date.trimmed();
+    if (month_index >= 0 && month_index < dtr_month_options_.size()) {
+        applySelectedMonthIndex(month_index);
+    }
     dtr_query_ = query.trimmed();
     dtr_employee_index_ = employee_index;
     dtr_issues_only_ = issues_only;
@@ -647,7 +666,7 @@ QVariantMap AppController::exportData(
                         active_query.toStdString(),
                         path_str);
     } else if (dataset_key == QLatin1String("dpwh_dtr")) {
-        res = rust_export_dpwh_dtr_xlsx(
+        res = rust_export_dpwh_dtr_folder(
             dtr_from_date_.toStdString(),
             dtr_to_date_.toStdString(),
             active_query.toStdString(),
@@ -725,6 +744,35 @@ void AppController::refreshDtrSnapshot(bool rebuild_index) {
             dtr_employee_index_options_.push_back(
                 QStringLiteral("%1 - %2").arg(it.key(), it.value()));
             dtr_employee_index_ids_.push_back(it.key());
+        }
+
+        dtr_month_options_.clear();
+        dtr_month_clean_labels_.clear();
+        dtr_month_starts_.clear();
+        dtr_month_ends_.clear();
+        dtr_month_upcoming_.clear();
+        dtr_latest_month_label_.clear();
+
+        for (const auto& m : all_snap.available_months) {
+            dtr_month_options_.push_back(r2q(m.label));
+            dtr_month_clean_labels_.push_back(r2q(m.clean_label));
+            dtr_month_starts_.push_back(r2q(m.start_date));
+            dtr_month_ends_.push_back(r2q(m.end_date));
+            dtr_month_upcoming_.push_back(m.is_upcoming);
+        }
+        if (!all_snap.available_months.empty()) {
+            dtr_month_options_.push_back(QStringLiteral("All Months"));
+            dtr_month_clean_labels_.push_back(QStringLiteral("All Months"));
+            dtr_month_starts_.push_back(QString());
+            dtr_month_ends_.push_back(QString());
+            dtr_month_upcoming_.push_back(false);
+        }
+
+        if (all_snap.available_months.size() >= 2) {
+            dtr_latest_month_label_ = dtr_month_clean_labels_[1];
+            applySelectedMonthIndex(1);
+        } else {
+            applySelectedMonthIndex(0);
         }
     }
 

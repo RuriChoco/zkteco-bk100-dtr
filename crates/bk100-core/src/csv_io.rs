@@ -1,12 +1,12 @@
 //! Bulk CSV employee roster import (with conflict preview) and export.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
 
 use bk100_env::encoding::{decode_text_lossy, normalize_line_endings};
 
-use crate::session::UsbBackupData;
+use crate::session::{set_legal_name_entry, UsbBackupData};
 use crate::user_dat::{
     role_label, UserRecord, MAX_NAME_BYTES, MAX_PASSWORD_BYTES, MAX_PIN2_BYTES,
     PRIVILEGE_SUPER_ADMIN,
@@ -37,6 +37,7 @@ pub struct CsvPreviewRow {
 pub struct CsvImportPreview {
     pub rows: Vec<CsvPreviewRow>,
     pub merged_users: Vec<UserRecord>,
+    pub merged_legal_names: BTreeMap<String, String>,
     pub findings: Vec<ValidationFinding>,
     pub added_count: usize,
     pub updated_count: usize,
@@ -67,6 +68,7 @@ pub fn import_roster_csv(
     let col_map = map_columns(&headers)?;
 
     let mut merged = backup.users.clone();
+    let mut merged_legal = backup.legal_names.clone();
     let mut index_by_pin2: HashMap<String, usize> = merged
         .iter()
         .enumerate()
@@ -108,6 +110,10 @@ pub fn import_roster_csv(
 
         let user_id = get_field(&rec, col_map.employee_id).trim().to_string();
         let name = get_field(&rec, col_map.name).trim().to_string();
+        let full_legal_name = col_map
+            .full_legal_name
+            .map(|i| get_field(&rec, i).trim().to_string())
+            .unwrap_or_default();
         let role_raw = col_map.role.map(|i| get_field(&rec, i)).unwrap_or_default();
         let password = col_map
             .password
@@ -294,6 +300,14 @@ pub fn import_roster_csv(
                 user_id: user_id.clone(),
             };
             merged[existing_idx] = updated.clone();
+            if col_map.full_legal_name.is_some() {
+                set_legal_name_entry(
+                    &mut merged_legal,
+                    &updated.user_id,
+                    &updated.name,
+                    &full_legal_name,
+                );
+            }
             updated_count += 1;
             preview_rows.push(CsvPreviewRow {
                 row_number: row_num,
@@ -357,7 +371,15 @@ pub fn import_roster_csv(
             };
             let new_idx = merged.len();
             merged.push(new_rec.clone());
-            index_by_pin2.insert(user_id, new_idx);
+            index_by_pin2.insert(user_id.clone(), new_idx);
+            if col_map.full_legal_name.is_some() {
+                set_legal_name_entry(
+                    &mut merged_legal,
+                    &user_id,
+                    &new_rec.name,
+                    &full_legal_name,
+                );
+            }
             added_count += 1;
             preview_rows.push(CsvPreviewRow {
                 row_number: row_num,
@@ -379,6 +401,7 @@ pub fn import_roster_csv(
     Ok(CsvImportPreview {
         rows: preview_rows,
         merged_users: merged,
+        merged_legal_names: merged_legal,
         findings,
         added_count,
         updated_count,
@@ -396,7 +419,15 @@ pub fn export_roster_csv_template(target: &Path) -> Result<(), CoreError> {
         ))
     })?;
     writer
-        .write_record(["employee_id", "name", "role", "password", "card", "group"])
+        .write_record([
+            "employee_id",
+            "name",
+            "full_legal_name",
+            "role",
+            "password",
+            "card",
+            "group",
+        ])
         .map_err(|e| CoreError::Csv(format!("Failed writing CSV template header: {e}")))?;
     writer
         .flush()
@@ -417,6 +448,7 @@ pub fn export_roster_csv(backup: &UsbBackupData, target: &Path) -> Result<usize,
         .write_record([
             "employee_id",
             "name",
+            "full_legal_name",
             "role",
             "password",
             "card",
@@ -430,6 +462,7 @@ pub fn export_roster_csv(backup: &UsbBackupData, target: &Path) -> Result<usize,
             .write_record([
                 user.user_id.as_str(),
                 user.name.as_str(),
+                backup.effective_legal_name(user).as_str(),
                 role_label(user.privilege).as_str(),
                 user.password.as_str(),
                 &user.card.to_string(),
@@ -448,6 +481,7 @@ pub fn export_roster_csv(backup: &UsbBackupData, target: &Path) -> Result<usize,
 struct ColumnMap {
     employee_id: usize,
     name: usize,
+    full_legal_name: Option<usize>,
     role: Option<usize>,
     password: Option<usize>,
     card: Option<usize>,
@@ -457,6 +491,8 @@ struct ColumnMap {
 fn map_columns(headers: &csv::StringRecord) -> Result<ColumnMap, CoreError> {
     let mut employee_id = None;
     let mut name = None;
+    let mut full_name_col = None;
+    let mut full_legal_name = None;
     let mut role = None;
     let mut password = None;
     let mut card = None;
@@ -468,8 +504,14 @@ fn map_columns(headers: &csv::StringRecord) -> Result<ColumnMap, CoreError> {
             "employee_id" | "emp_id" | "user_id" | "id" | "pin2" | "badge" => {
                 employee_id.get_or_insert(idx);
             }
-            "name" | "employee_name" | "full_name" => {
+            "name" | "employee_name" | "device_name" => {
                 name.get_or_insert(idx);
+            }
+            "full_name" => {
+                full_name_col.get_or_insert(idx);
+            }
+            "full_legal_name" | "legal_name" | "export_name" | "dpwh_name" => {
+                full_legal_name.get_or_insert(idx);
             }
             "role" | "privilege" => {
                 role.get_or_insert(idx);
@@ -485,6 +527,12 @@ fn map_columns(headers: &csv::StringRecord) -> Result<ColumnMap, CoreError> {
             }
             _ => {}
         }
+    }
+
+    if name.is_none() {
+        name = full_name_col;
+    } else if full_legal_name.is_none() {
+        full_legal_name = full_name_col;
     }
 
     let employee_id = employee_id.ok_or_else(|| {
@@ -503,6 +551,7 @@ fn map_columns(headers: &csv::StringRecord) -> Result<ColumnMap, CoreError> {
     Ok(ColumnMap {
         employee_id,
         name,
+        full_legal_name,
         role,
         password,
         card,

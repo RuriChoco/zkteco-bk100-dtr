@@ -13,7 +13,8 @@ use crate::CoreError;
 pub fn export_roster_xlsx(backup: &UsbBackupData, target: &Path) -> Result<usize, CoreError> {
     let headers = [
         "Employee ID",
-        "Employee Name",
+        "Device Name",
+        "Full Legal Name",
         "Role",
         "Passcode",
         "Card #",
@@ -27,6 +28,7 @@ pub fn export_roster_xlsx(backup: &UsbBackupData, target: &Path) -> Result<usize
             vec![
                 u.user_id.clone(),
                 u.name.clone(),
+                backup.effective_legal_name(u),
                 role_label(u.privilege),
                 u.password.clone(),
                 u.card.to_string(),

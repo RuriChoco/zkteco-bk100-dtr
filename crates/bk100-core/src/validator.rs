@@ -173,7 +173,7 @@ pub fn validate_backup(backup: &UsbBackupData) -> Vec<ValidationFinding> {
                 severity: Severity::Error,
                 code: "NAME_TOO_LONG".to_string(),
                 message: format!(
-                    "Employee ID '{}' name exceeds {MAX_NAME_BYTES} bytes ({name_bytes} B). Shorten the name.",
+                    "Employee ID '{}' Device Name exceeds {MAX_NAME_BYTES} bytes ({name_bytes} B). Shorten Device Name for the machine and put the complete spelling in Full Legal Name.",
                     user.user_id
                 ),
                 uid: Some(user.uid),
@@ -185,7 +185,7 @@ pub fn validate_backup(backup: &UsbBackupData) -> Vec<ValidationFinding> {
                 severity: Severity::Warning,
                 code: "NON_ASCII_NAME".to_string(),
                 message: format!(
-                    "Employee ID '{}' name '{}' has non-ASCII characters. Verify it displays cleanly on the BK100 Pro screen.",
+                    "Employee ID '{}' Device Name '{}' has non-ASCII characters (like Ñ/ñ). Use plain ASCII in Device Name for the machine and keep Ñ/ñ in Full Legal Name.",
                     user.user_id, user.name
                 ),
                 uid: Some(user.uid),
@@ -510,7 +510,7 @@ pub fn validate_draft(
             severity: Severity::Error,
             code: "NAME_TOO_LONG".to_string(),
             message: format!(
-                "Employee Name is {} bytes, maximum is {MAX_NAME_BYTES} bytes. Shorten the name.",
+                "Device Name is {} bytes, maximum is {MAX_NAME_BYTES} bytes. Shorten Device Name for the machine and enter the complete spelling under Full Legal Name.",
                 draft.name.len()
             ),
             uid: Some(draft.uid),
@@ -520,7 +520,7 @@ pub fn validate_draft(
         findings.push(ValidationFinding {
             severity: Severity::Warning,
             code: "NON_ASCII_NAME".to_string(),
-            message: "Name contains accented or non-ASCII characters; verify how it appears on the DTR screen.".to_string(),
+            message: "Device Name contains non-ASCII characters (like Ñ/ñ) that the BK100 Pro may not display cleanly. Use plain ASCII in Device Name and put Ñ/ñ in Full Legal Name.".to_string(),
             uid: Some(draft.uid),
             row_index: None,
         });

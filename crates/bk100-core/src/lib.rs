@@ -453,7 +453,7 @@ mod tests {
         export_roster_csv_template(&tmpl).expect("template csv");
         assert_eq!(
             fs::read_to_string(&tmpl).unwrap().trim(),
-            "employee_id,name,role,password,card,group"
+            "employee_id,name,full_legal_name,role,password,card,group"
         );
 
         let roster_xlsx = temp.join("roster.xlsx");
@@ -694,6 +694,185 @@ mod tests {
         assert_eq!(rep_off.daily_rows[1].pm_out, "17:00:00");
         assert_eq!(rep_off.daily_rows[2].am_in, "08:00:00");
         assert!(rep_off.daily_rows[2].ot_am_in.is_empty());
+
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn month_discovery_orders_newest_first_with_upcoming_and_bulk_folder_export_names() {
+        use crate::attlog::{analyze_dtr, available_dtr_months, parse_attlog_file};
+        use crate::dpwh_dtr::{export_dpwh_dtr_folder, format_dpwh_dtr_filename};
+
+        assert_eq!(
+            format_dpwh_dtr_filename("104", "Juan Dela Cruz", 2026, 12),
+            "104-Juan Dela Cruz-2026-12-DPWH-DTR.xlsx"
+        );
+        assert_eq!(
+            format_dpwh_dtr_filename("7", "Ana/Reyes:Jr*", 2026, 2),
+            "7-Ana Reyes Jr-2026-02-DPWH-DTR.xlsx"
+        );
+        assert_eq!(
+            format_dpwh_dtr_filename("8888", "Unknown employee", 2026, 10),
+            "8888-Unknown-2026-10-DPWH-DTR.xlsx"
+        );
+
+        let backup = load_usb_folder(&fixtures_dir()).expect("load fixtures");
+        let temp = make_temp_dir("month_bulk_export");
+        let att_path = temp.join("multi_month_attlog.dat");
+        // Mix of Oct, Nov, Dec 2026 punches plus Feb 2024 leap-year check via another dataset.
+        let payload = "\
+1\t2026-10-15 08:00:00\t1\t0\t1\t0\n\
+1\t2026-10-15 17:00:00\t1\t1\t1\t0\n\
+9999\t2026-11-04 08:05:00\t1\t0\t1\t0\n\
+9999\t2026-11-04 17:00:00\t1\t1\t1\t0\n\
+1\t2026-12-01 07:55:00\t1\t0\t1\t0\n\
+1\t2026-12-01 12:00:00\t1\t1\t1\t0\n\
+1\t2026-12-01 13:00:00\t1\t0\t1\t0\n\
+1\t2026-12-01 17:00:00\t1\t1\t1\t0\n\
+9999\t2026-12-02 08:00:00\t1\t0\t1\t0\n\
+9999\t2026-12-02 17:00:00\t1\t1\t1\t0\n";
+        fs::write(&att_path, payload).unwrap();
+
+        let ds = parse_attlog_file(&att_path, &backup.users).expect("parse multi-month");
+        let months = available_dtr_months(&ds);
+        assert_eq!(months.len(), 4);
+        assert!(months[0].is_upcoming);
+        assert_eq!(months[0].clean_label, "January 2027");
+        assert_eq!(months[0].label, "January 2027 (No records yet)");
+        assert_eq!(months[0].start_date, "2027-01-01");
+        assert_eq!(months[0].end_date, "2027-01-31");
+
+        assert!(!months[1].is_upcoming);
+        assert_eq!(months[1].label, "December 2026");
+        assert_eq!(months[2].label, "November 2026");
+        assert_eq!(months[3].label, "October 2026");
+
+        let report = analyze_dtr(&ds, None, None, "", false);
+        let export_dir = temp.join("dpwh_out");
+        let bulk = export_dpwh_dtr_folder(&report.daily_rows, &export_dir).expect("bulk folder");
+        assert_eq!(bulk.file_count, 4);
+        assert_eq!(bulk.employee_count, 2);
+        assert_eq!(bulk.month_count, 3);
+
+        for expected in [
+            "1-Sample User-2026-12-DPWH-DTR.xlsx",
+            "9999-Unknown-2026-12-DPWH-DTR.xlsx",
+            "9999-Unknown-2026-11-DPWH-DTR.xlsx",
+            "1-Sample User-2026-10-DPWH-DTR.xlsx",
+        ] {
+            let p = export_dir.join(expected);
+            assert!(p.is_file(), "Missing expected bulk file: {}", p.display());
+            let bytes = fs::read(&p).unwrap();
+            assert!(bytes.starts_with(b"PK\x03\x04"));
+            let text = String::from_utf8_lossy(&bytes);
+            assert!(text.contains("xl/worksheets/sheet1.xml"));
+            assert!(!text.contains("xl/worksheets/sheet2.xml"));
+        }
+
+        // Verify leap-year February end date (2024-02 -> 2024-02-29).
+        let leap_path = temp.join("leap_attlog.dat");
+        fs::write(&leap_path, "1\t2024-01-10 08:00:00\t1\t0\t1\t0\n").unwrap();
+        let ds_leap = parse_attlog_file(&leap_path, &backup.users).expect("parse leap");
+        let leap_months = available_dtr_months(&ds_leap);
+        assert_eq!(leap_months[0].clean_label, "February 2024");
+        assert_eq!(leap_months[0].end_date, "2024-02-29");
+
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn full_legal_name_persists_locally_and_flows_to_dpwh_xlsx_and_csv() {
+        use crate::attlog::{analyze_dtr, parse_attlog_file_with_legal_names};
+        use crate::csv_io::{export_roster_csv, import_roster_csv};
+        use crate::dpwh_dtr::export_dpwh_dtr_folder;
+        use crate::user_dat::PRIVILEGE_EMPLOYEE;
+        use crate::user_template::UserDatTemplate;
+
+        let temp = make_temp_dir("full_legal_name");
+        let usb_dir = temp.join("usb_root");
+        let legal_csv = temp.join("app_data").join("legal_names.csv");
+        fs::create_dir_all(&usb_dir).expect("create usb dir");
+
+        let mut session = AppSession::with_legal_names_path(Some(legal_csv.clone()));
+        session.create_new_database(Some(&usb_dir)).expect("create db");
+
+        let rec1 = UserDatTemplate::new_record(1, "101", "Penaflorida, M. C.", PRIVILEGE_EMPLOYEE);
+        let legal1 = "Ma. Concepcion Peñaflorida-Dela Cruz";
+        session
+            .add_user_with_legal_name(rec1, legal1)
+            .expect("add user with long legal name");
+
+        // Adding a staff member whose legal name matches Device Name leaves legal_names empty for ID 102.
+        let rec2 = UserDatTemplate::new_record(2, "102", "Juan Cruz", PRIVILEGE_EMPLOYEE);
+        session
+            .add_user_with_legal_name(rec2, "Juan Cruz")
+            .expect("add user with same legal name");
+        assert_eq!(
+            session.backup.as_ref().unwrap().full_legal_name("101"),
+            legal1
+        );
+        assert_eq!(session.backup.as_ref().unwrap().full_legal_name("102"), "");
+
+        // Undo removes rec2, then redo-free Undo restores rec2 and legal map before saving.
+        assert!(session.undo());
+        assert_eq!(session.backup.as_ref().unwrap().users.len(), 1);
+        session.save_to_usb(Some(&usb_dir)).expect("save to usb");
+
+        // USB root must contain ONLY user.dat (legal_names.csv lives strictly on local PC storage).
+        let usb_entries: Vec<String> = fs::read_dir(&usb_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(usb_entries, vec!["user.dat".to_string()]);
+        assert!(legal_csv.is_file());
+
+        // Reload USB folder + attlog into a fresh session using the same local legal_names.csv path.
+        let att_path = usb_dir.join("1_attlog.dat");
+        fs::write(
+            &att_path,
+            "101\t2026-12-03 08:00:00\t1\t0\t1\t0\n\
+             101\t2026-12-03 12:00:00\t1\t1\t1\t0\n\
+             101\t2026-12-03 13:00:00\t1\t0\t1\t0\n\
+             101\t2026-12-03 17:00:00\t1\t1\t1\t0\n",
+        )
+        .unwrap();
+
+        let mut reloaded = AppSession::with_legal_names_path(Some(legal_csv.clone()));
+        reloaded.load_folder(&usb_dir).expect("reload usb folder");
+        let b2 = reloaded.backup.as_ref().unwrap();
+        assert_eq!(b2.full_legal_name("101"), legal1);
+        assert_eq!(b2.effective_legal_name(&b2.users[0]), legal1);
+
+        let ds = parse_attlog_file_with_legal_names(&att_path, &b2.users, &b2.legal_names)
+            .expect("parse attlog with legal names");
+        let report = analyze_dtr(&ds, None, None, "", false);
+        assert_eq!(report.daily_rows[0].employee_name, legal1);
+
+        let dpwh_dir = temp.join("dpwh_export");
+        let bulk = export_dpwh_dtr_folder(&report.daily_rows, &dpwh_dir).expect("bulk export");
+        assert_eq!(bulk.file_count, 1);
+        let expected_xlsx = dpwh_dir.join("101-Ma. Concepcion Peñaflorida-Dela Cruz-2026-12-DPWH-DTR.xlsx");
+        assert!(expected_xlsx.is_file());
+        let xlsx_text = String::from_utf8_lossy(&fs::read(&expected_xlsx).unwrap()).into_owned();
+        assert!(xlsx_text.contains(legal1));
+        assert!(xlsx_text.contains("MA. CONCEPCION PEÑAFLORIDA-DELA CRUZ"));
+
+        // Export CSV -> reload into blank session -> verifies round-trip of full_legal_name.
+        let roster_csv = temp.join("roster_with_legal.csv");
+        export_roster_csv(b2, &roster_csv).expect("export roster csv");
+        let csv_body = fs::read_to_string(&roster_csv).unwrap();
+        assert!(csv_body.contains("employee_id,name,full_legal_name"));
+        assert!(csv_body.contains(legal1));
+
+        let mut blank = AppSession::new();
+        blank.create_new_database(None).unwrap();
+        let preview = import_roster_csv(&roster_csv, blank.backup.as_ref().unwrap()).expect("preview");
+        assert_eq!(preview.error_count, 0);
+        assert_eq!(
+            preview.merged_legal_names.get("101").map(String::as_str),
+            Some(legal1)
+        );
 
         let _ = fs::remove_dir_all(&temp);
     }

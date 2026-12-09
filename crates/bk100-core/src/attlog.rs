@@ -1,6 +1,6 @@
 //! ZKTeco BK100 Pro USB attendance log (attlog.dat) parser, DTR checker, and CSV exporter.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -81,6 +81,18 @@ pub struct DailyDtrRow {
     pub has_issue: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DtrMonthOption {
+    pub year: i32,
+    pub month: u32,
+    pub ym_key: String,
+    pub label: String,
+    pub clean_label: String,
+    pub start_date: String,
+    pub end_date: String,
+    pub is_upcoming: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct AttlogDataset {
     pub source_path: PathBuf,
@@ -88,6 +100,82 @@ pub struct AttlogDataset {
     pub parse_warnings: Vec<String>,
     pub min_date: Option<NaiveDate>,
     pub max_date: Option<NaiveDate>,
+}
+
+/// Full English month name for `month` (1..=12).
+pub fn month_name(month: u32) -> &'static str {
+    match month {
+        1 => "January",
+        2 => "February",
+        3 => "March",
+        4 => "April",
+        5 => "May",
+        6 => "June",
+        7 => "July",
+        8 => "August",
+        9 => "September",
+        10 => "October",
+        11 => "November",
+        12 => "December",
+        _ => "",
+    }
+}
+
+/// Number of calendar days in `(year, month)`, accounting for leap years.
+pub fn days_in_month(year: i32, month: u32) -> u32 {
+    let (next_y, next_m) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    NaiveDate::from_ymd_opt(next_y, next_m, 1)
+        .and_then(|d| d.pred_opt())
+        .map(|d| d.day())
+        .unwrap_or(31)
+}
+
+fn build_month_option(year: i32, month: u32, is_upcoming: bool) -> DtrMonthOption {
+    let clean_label = format!("{} {year}", month_name(month));
+    let label = if is_upcoming {
+        format!("{clean_label} (No records yet)")
+    } else {
+        clean_label.clone()
+    };
+    let last_day = days_in_month(year, month);
+    DtrMonthOption {
+        year,
+        month,
+        ym_key: format!("{year}-{month:02}"),
+        label,
+        clean_label,
+        start_date: format!("{year}-{month:02}-01"),
+        end_date: format!("{year}-{month:02}-{last_day:02}"),
+        is_upcoming,
+    }
+}
+
+/// Build Month/Year filter options sorted newest-first, prefixed with the upcoming next month.
+pub fn available_dtr_months(dataset: &AttlogDataset) -> Vec<DtrMonthOption> {
+    let mut months: BTreeSet<(i32, u32)> = BTreeSet::new();
+    for punch in &dataset.punches {
+        let d = punch.timestamp.date();
+        months.insert((d.year(), d.month()));
+    }
+    let Some(&(max_y, max_m)) = months.iter().next_back() else {
+        return Vec::new();
+    };
+    let (next_y, next_m) = if max_m == 12 {
+        (max_y + 1, 1)
+    } else {
+        (max_y, max_m + 1)
+    };
+
+    let mut out = Vec::with_capacity(months.len() + 1);
+    out.push(build_month_option(next_y, next_m, true));
+    for (year, month) in months.into_iter().rev() {
+        out.push(build_month_option(year, month, false));
+    }
+    out
 }
 
 #[derive(Debug, Clone)]
@@ -98,14 +186,23 @@ pub struct DtrReport {
 }
 
 impl AttlogDataset {
-    /// Re-resolve employee names from the current roster after edits in the Employees tab.
-    pub fn rejoin_users(&mut self, users: &[UserRecord]) {
-        let map = build_user_name_map(users);
+    /// Re-resolve employee names from the current roster and optional full legal name overrides.
+    pub fn rejoin_users_with_legal_names(
+        &mut self,
+        users: &[UserRecord],
+        legal_names: &BTreeMap<String, String>,
+    ) {
+        let map = build_user_name_map(users, legal_names);
         for punch in &mut self.punches {
             let (name, unknown) = resolve_employee(&map, &punch.employee_id);
             punch.employee_name = name;
             punch.is_unknown_employee = unknown;
         }
+    }
+
+    /// Re-resolve employee names from the current roster after edits in the Employees tab.
+    pub fn rejoin_users(&mut self, users: &[UserRecord]) {
+        self.rejoin_users_with_legal_names(users, &BTreeMap::new());
     }
 }
 
@@ -132,16 +229,20 @@ pub fn verify_mode_label(code: u8) -> &'static str {
     }
 }
 
-fn build_user_name_map(users: &[UserRecord]) -> HashMap<String, String> {
+fn build_user_name_map(
+    users: &[UserRecord],
+    legal_names: &BTreeMap<String, String>,
+) -> HashMap<String, String> {
     users
         .iter()
         .map(|u| {
-            let name = if u.name.trim().is_empty() {
-                "No name set".to_string()
-            } else {
-                u.name.clone()
+            let key = u.user_id.trim();
+            let name = match legal_names.get(key).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                Some(legal) => legal.to_string(),
+                None if u.name.trim().is_empty() => "No name set".to_string(),
+                None => u.name.clone(),
             };
-            (u.user_id.trim().to_string(), name)
+            (key.to_string(), name)
         })
         .collect()
 }
@@ -155,6 +256,15 @@ fn resolve_employee(map: &HashMap<String, String>, employee_id: &str) -> (String
 
 /// Parse a ZKTeco attlog file (supporting combined or split date/time TSV variants).
 pub fn parse_attlog_file(path: &Path, users: &[UserRecord]) -> Result<AttlogDataset, CoreError> {
+    parse_attlog_file_with_legal_names(path, users, &BTreeMap::new())
+}
+
+/// Parse a ZKTeco attlog file with optional local Full Legal Name overrides for exports.
+pub fn parse_attlog_file_with_legal_names(
+    path: &Path,
+    users: &[UserRecord],
+    legal_names: &BTreeMap<String, String>,
+) -> Result<AttlogDataset, CoreError> {
     let raw = fs::read(path).map_err(|e| {
         CoreError::Io(format!(
             "Could not read attendance file '{}': {e}.",
@@ -164,7 +274,7 @@ pub fn parse_attlog_file(path: &Path, users: &[UserRecord]) -> Result<AttlogData
 
     let (decoded, used_latin1) = decode_text_lossy(&raw);
     let normalized = normalize_line_endings(&decoded);
-    let name_map = build_user_name_map(users);
+    let name_map = build_user_name_map(users, legal_names);
 
     let mut punches = Vec::new();
     let mut parse_warnings = Vec::new();

@@ -42,7 +42,8 @@ QVariant EmployeeModel::headerData(int section, Qt::Orientation orientation, int
     QString title;
     switch (section) {
     case ColUserId: title = QStringLiteral("Employee ID"); break;
-    case ColName: title = QStringLiteral("Employee Name"); break;
+    case ColName: title = QStringLiteral("Device Name"); break;
+    case ColFullLegalName: title = QStringLiteral("Full Legal Name"); break;
     case ColRole: title = QStringLiteral("Role"); break;
     case ColBiometrics: title = QStringLiteral("Biometrics"); break;
     case ColStatus: title = QStringLiteral("Status"); break;
@@ -58,6 +59,7 @@ QString EmployeeModel::columnKeyFor(int column) const {
     switch (column) {
     case ColUserId: return QStringLiteral("userId");
     case ColName: return QStringLiteral("name");
+    case ColFullLegalName: return QStringLiteral("fullLegalName");
     case ColRole: return QStringLiteral("roleLabel");
     case ColBiometrics: return QStringLiteral("biometrics");
     case ColStatus: return QStringLiteral("status");
@@ -74,6 +76,10 @@ QVariant EmployeeModel::data(const QModelIndex& index, int role) const {
         switch (index.column()) {
         case ColUserId: return item.userId;
         case ColName: return item.name.isEmpty() ? QStringLiteral("(No name set)") : item.name;
+        case ColFullLegalName: {
+            const QString eff = !item.fullLegalName.isEmpty() ? item.fullLegalName : item.name;
+            return eff.isEmpty() ? QStringLiteral("(No name set)") : eff;
+        }
         case ColRole: return item.roleLabel;
         case ColBiometrics: return item.biometrics;
         case ColStatus: return item.status;
@@ -84,6 +90,7 @@ QVariant EmployeeModel::data(const QModelIndex& index, int role) const {
     case UidRole: return item.uid;
     case UserIdRole: return item.userId;
     case NameRole: return item.name;
+    case FullLegalNameRole: return item.fullLegalName;
     case PrivilegeRole: return item.privilege;
     case RoleLabelRole: return item.roleLabel;
     case PasswordRole: return item.password;
@@ -107,6 +114,7 @@ QHash<int, QByteArray> EmployeeModel::roleNames() const {
         {UidRole, "uid"},
         {UserIdRole, "userId"},
         {NameRole, "name"},
+        {FullLegalNameRole, "fullLegalName"},
         {PrivilegeRole, "privilege"},
         {RoleLabelRole, "roleLabel"},
         {PasswordRole, "password"},
@@ -131,6 +139,7 @@ void EmployeeModel::setRows(const rust::Vec<EmployeeRow>& rows) {
         item.uid = static_cast<int>(r.uid);
         item.userId = toQString(r.user_id);
         item.name = toQString(r.name);
+        item.fullLegalName = toQString(r.full_legal_name);
         item.privilege = static_cast<int>(r.privilege);
         item.roleLabel = toQString(r.role_label);
         item.password = toQString(r.password);
@@ -176,6 +185,7 @@ void EmployeeModel::rebuildView() {
         if (!search_query_.isEmpty()) {
             const bool match = item.userId.contains(search_query_, Qt::CaseInsensitive) ||
                                item.name.contains(search_query_, Qt::CaseInsensitive) ||
+                               item.fullLegalName.contains(search_query_, Qt::CaseInsensitive) ||
                                item.roleLabel.contains(search_query_, Qt::CaseInsensitive);
             if (!match) {
                 continue;
@@ -190,6 +200,10 @@ void EmployeeModel::rebuildView() {
             cmp = compareNaturalId(a.userId, b.userId);
         } else if (sort_column_ == QLatin1String("name")) {
             cmp = QString::compare(a.name, b.name, Qt::CaseInsensitive);
+        } else if (sort_column_ == QLatin1String("fullLegalName")) {
+            const QString eff_a = !a.fullLegalName.isEmpty() ? a.fullLegalName : a.name;
+            const QString eff_b = !b.fullLegalName.isEmpty() ? b.fullLegalName : b.name;
+            cmp = QString::compare(eff_a, eff_b, Qt::CaseInsensitive);
         } else if (sort_column_ == QLatin1String("roleLabel")) {
             cmp = QString::compare(a.roleLabel, b.roleLabel, Qt::CaseInsensitive);
         } else if (sort_column_ == QLatin1String("biometrics")) {
@@ -379,6 +393,7 @@ QVariantMap EmployeeModel::toMap(const Item& item) {
         {QStringLiteral("uid"), item.uid},
         {QStringLiteral("userId"), item.userId},
         {QStringLiteral("name"), item.name},
+        {QStringLiteral("fullLegalName"), item.fullLegalName},
         {QStringLiteral("privilege"), item.privilege},
         {QStringLiteral("roleLabel"), item.roleLabel},
         {QStringLiteral("password"), item.password},

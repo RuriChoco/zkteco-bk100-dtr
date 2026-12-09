@@ -25,16 +25,18 @@ public:
     enum Columns {
         ColUserId = 0,
         ColName = 1,
-        ColRole = 2,
-        ColBiometrics = 3,
-        ColStatus = 4,
-        ColCount = 5,
+        ColFullLegalName = 2,
+        ColRole = 3,
+        ColBiometrics = 4,
+        ColStatus = 5,
+        ColCount = 6,
     };
 
     enum Roles {
         UidRole = Qt::UserRole + 1,
         UserIdRole,
         NameRole,
+        FullLegalNameRole,
         PrivilegeRole,
         RoleLabelRole,
         PasswordRole,
@@ -95,6 +97,7 @@ private:
         int uid = 0;
         QString userId;
         QString name;
+        QString fullLegalName;
         int privilege = 0;
         QString roleLabel;
         QString password;

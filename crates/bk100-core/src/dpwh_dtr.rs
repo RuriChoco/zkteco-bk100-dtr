@@ -1,13 +1,13 @@
 //! DPWH-compliant Daily Time Record (DTR) generator and embedded Base64 dtr.xls archive.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use chrono::{Datelike, NaiveDate, NaiveTime, Weekday};
 
-use crate::attlog::DailyDtrRow;
+use crate::attlog::{days_in_month, month_name, DailyDtrRow};
 use crate::dpwh_dtr_assets::{
     DPWH_DTR_TEMPLATE_XLS_BASE64, DPWH_DTR_TEMPLATE_XLS_LEN, DPWH_SEAL_PNG_BASE64,
     DPWH_SEAL_PNG_LEN,
@@ -98,15 +98,64 @@ pub fn export_dpwh_template_xls(target: &Path) -> Result<usize, CoreError> {
     Ok(bytes.len())
 }
 
-/// Export DPWH-compliant monthly Daily Time Record (.xlsx) with one sheet per employee per month.
-pub fn export_dpwh_dtr_xlsx(rows: &[DailyDtrRow], target: &Path) -> Result<usize, CoreError> {
+/// Summary of a bulk per-employee folder export of DPWH DTR workbooks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DpwhBulkExportReport {
+    pub file_count: usize,
+    pub employee_count: usize,
+    pub month_count: usize,
+    pub files: Vec<PathBuf>,
+}
+
+fn sanitize_filename_segment(raw: &str, fallback: &str) -> String {
+    let mapped: String = raw
+        .chars()
+        .map(|c| match c {
+            '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => ' ',
+            c if c.is_control() => ' ',
+            _ => c,
+        })
+        .collect();
+    let collapsed = mapped.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = collapsed.trim_matches(|c: char| c == ' ' || c == '.');
+    if trimmed.is_empty() {
+        fallback.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Format an individual DPWH DTR filename as `<id>-<name>-<YYYY-MM>-DPWH-DTR.xlsx`.
+pub fn format_dpwh_dtr_filename(emp_id: &str, emp_name: &str, year: i32, month: u32) -> String {
+    let clean_id = sanitize_filename_segment(emp_id, "0");
+    let raw_name = emp_name.trim();
+    let clean_name = if raw_name.is_empty()
+        || raw_name == "No name set"
+        || raw_name == "Unknown employee"
+    {
+        "Unknown".to_string()
+    } else {
+        sanitize_filename_segment(raw_name, "Unknown")
+    };
+    format!("{clean_id}-{clean_name}-{year}-{month:02}-DPWH-DTR.xlsx")
+}
+
+fn natural_id_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    match (a.trim().parse::<u64>(), b.trim().parse::<u64>()) {
+        (Ok(na), Ok(nb)) => na.cmp(&nb).then_with(|| a.cmp(b)),
+        _ => a.cmp(b),
+    }
+}
+
+fn group_dpwh_rows<'a>(
+    rows: &'a [DailyDtrRow],
+) -> Result<BTreeMap<(i32, u32, String), Vec<&'a DailyDtrRow>>, CoreError> {
     if rows.is_empty() {
         return Err(CoreError::Validation(
-            "No schedule rows available to generate a DPWH DTR workbook.".to_string(),
+            "No schedule rows available to generate DPWH DTR files.".to_string(),
         ));
     }
 
-    // Group daily rows by (year, month, employee_id).
     let mut groups: BTreeMap<(i32, u32, String), Vec<&DailyDtrRow>> = BTreeMap::new();
     for row in rows {
         let Ok(date) = NaiveDate::parse_from_str(&row.date, "%Y-%m-%d") else {
@@ -124,9 +173,15 @@ pub fn export_dpwh_dtr_xlsx(rows: &[DailyDtrRow], target: &Path) -> Result<usize
         ));
     }
 
-    let seal_png = embedded_dpwh_seal_png()?;
+    Ok(groups)
+}
+
+fn build_dpwh_workbook_bytes(
+    groups: Vec<((i32, u32, String), Vec<&DailyDtrRow>)>,
+    seal_png: &[u8],
+) -> Vec<u8> {
     let mut unique_months = BTreeSet::new();
-    for &(y, m, _) in groups.keys() {
+    for &((y, m, _), _) in &groups {
         unique_months.insert((y, m));
     }
     let multi_month = unique_months.len() > 1;
@@ -186,7 +241,7 @@ pub fn export_dpwh_dtr_xlsx(rows: &[DailyDtrRow], target: &Path) -> Result<usize
                 "xl/drawings/_rels/drawing1.xml.rels".to_string(),
                 DPWH_DRAWING_RELS_XML.as_bytes().to_vec(),
             ),
-            ("xl/media/image1.png".to_string(), seal_png),
+            ("xl/media/image1.png".to_string(), seal_png.to_vec()),
         ];
         v.extend(zip_entries);
         v
@@ -196,7 +251,17 @@ pub fn export_dpwh_dtr_xlsx(rows: &[DailyDtrRow], target: &Path) -> Result<usize
         final_entries.push((name.as_str(), bytes.clone()));
     }
 
-    let zip_bytes = build_stored_zip(&final_entries);
+    build_stored_zip(&final_entries)
+}
+
+/// Export DPWH-compliant monthly Daily Time Record (.xlsx) with one sheet per employee per month.
+pub fn export_dpwh_dtr_xlsx(rows: &[DailyDtrRow], target: &Path) -> Result<usize, CoreError> {
+    let groups = group_dpwh_rows(rows)?;
+    let seal_png = embedded_dpwh_seal_png()?;
+    let ordered: Vec<_> = groups.into_iter().collect();
+    let sheet_count = ordered.len();
+    let zip_bytes = build_dpwh_workbook_bytes(ordered, &seal_png);
+
     let mut file = File::create(target).map_err(|e| {
         CoreError::Io(format!(
             "Could not create DPWH DTR file '{}': {e}.",
@@ -215,34 +280,77 @@ pub fn export_dpwh_dtr_xlsx(rows: &[DailyDtrRow], target: &Path) -> Result<usize
     Ok(sheet_count)
 }
 
-fn month_name(month: u32) -> &'static str {
-    match month {
-        1 => "January",
-        2 => "February",
-        3 => "March",
-        4 => "April",
-        5 => "May",
-        6 => "June",
-        7 => "July",
-        8 => "August",
-        9 => "September",
-        10 => "October",
-        11 => "November",
-        12 => "December",
-        _ => "",
-    }
-}
+/// Export one DPWH DTR `.xlsx` file per employee per month into `target_dir`.
+pub fn export_dpwh_dtr_folder(
+    rows: &[DailyDtrRow],
+    target_dir: &Path,
+) -> Result<DpwhBulkExportReport, CoreError> {
+    let groups = group_dpwh_rows(rows)?;
+    fs::create_dir_all(target_dir).map_err(|e| {
+        CoreError::Io(format!(
+            "Could not create export folder '{}': {e}.",
+            target_dir.display()
+        ))
+    })?;
 
-fn days_in_month(year: i32, month: u32) -> u32 {
-    let (next_y, next_m) = if month == 12 {
-        (year + 1, 1)
-    } else {
-        (year, month + 1)
-    };
-    NaiveDate::from_ymd_opt(next_y, next_m, 1)
-        .and_then(|d| d.pred_opt())
-        .map(|d| d.day())
-        .unwrap_or(31)
+    let seal_png = embedded_dpwh_seal_png()?;
+
+    let mut ordered: Vec<_> = groups.into_iter().collect();
+    ordered.sort_by(|((y1, m1, id1), _), ((y2, m2, id2), _)| {
+        (*y2, *m2)
+            .cmp(&(*y1, *m1))
+            .then_with(|| natural_id_cmp(id1, id2))
+    });
+
+    let mut unique_employees = BTreeSet::new();
+    let mut unique_months = BTreeSet::new();
+    let mut used_names_lower = BTreeSet::new();
+    let mut files = Vec::with_capacity(ordered.len());
+
+    for ((year, month, emp_id), emp_rows) in ordered {
+        unique_employees.insert(emp_id.clone());
+        unique_months.insert((year, month));
+
+        let emp_name = emp_rows
+            .first()
+            .map(|r| r.employee_name.as_str())
+            .unwrap_or("Unknown");
+        let base_name = format_dpwh_dtr_filename(&emp_id, emp_name, year, month);
+        let stem = base_name.strip_suffix(".xlsx").unwrap_or(&base_name);
+
+        let mut candidate = base_name.clone();
+        let mut seq = 2usize;
+        while used_names_lower.contains(&candidate.to_ascii_lowercase()) {
+            candidate = format!("{stem} ({seq}).xlsx");
+            seq += 1;
+        }
+        used_names_lower.insert(candidate.to_ascii_lowercase());
+
+        let zip_bytes = build_dpwh_workbook_bytes(vec![((year, month, emp_id), emp_rows)], &seal_png);
+        let out_path = target_dir.join(&candidate);
+        let mut file = File::create(&out_path).map_err(|e| {
+            CoreError::Io(format!(
+                "Could not create DPWH DTR file '{}': {e}.",
+                out_path.display()
+            ))
+        })?;
+        file.write_all(&zip_bytes).map_err(|e| {
+            CoreError::Io(format!(
+                "Failed writing DPWH DTR file '{}': {e}.",
+                out_path.display()
+            ))
+        })?;
+        file.flush()
+            .map_err(|e| CoreError::Io(format!("Failed flushing DPWH DTR file: {e}")))?;
+        files.push(out_path);
+    }
+
+    Ok(DpwhBulkExportReport {
+        file_count: files.len(),
+        employee_count: unique_employees.len(),
+        month_count: unique_months.len(),
+        files,
+    })
 }
 
 fn parse_hms(raw: &str) -> Option<NaiveTime> {

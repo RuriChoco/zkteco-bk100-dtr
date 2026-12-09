@@ -7,23 +7,21 @@ import "../components"
 Item {
     id: root
 
-    signal openEmployees()
-    signal openSchedule()
-
     property string selectedDataset: "employees"
     property string selectedFormat: appController.defaultExportFormat === "xlsx" ? "xlsx" : "csv"
     property string exportResultMessage: ""
     property string exportResultSeverity: "ready"
 
+    signal openEmployees()
+    signal openSchedule()
+
     readonly property bool isDpwhOfficial: selectedDataset === "dpwh_dtr"
+    readonly property bool isAttendanceDataset: selectedDataset !== "employees"
     readonly property bool datasetReady: selectedDataset === "employees"
                                          ? appController.viewState === "loaded"
-                                         : appController.dtrViewState === "loaded"
+                                         : (appController.dtrViewState === "loaded" && !appController.dtrSelectedMonthIsUpcoming)
 
     function suggestedFilename() {
-        if (selectedDataset === "dpwh_dtr") {
-            return "dpwh_official_dtr.xlsx"
-        }
         const ext = selectedFormat === "xlsx" ? "xlsx" : "csv"
         if (selectedDataset === "employees") {
             return "bk100_employees." + ext
@@ -34,15 +32,42 @@ Item {
         return "bk100_schedule_raw." + ext
     }
 
+    function syncMonthCombo() {
+        if (exportMonthCombo.currentIndex !== appController.dtrSelectedMonthIndex
+                && appController.dtrSelectedMonthIndex >= 0
+                && appController.dtrSelectedMonthIndex < appController.dtrMonthOptions.length) {
+            exportMonthCombo.currentIndex = appController.dtrSelectedMonthIndex
+        }
+    }
+
+    Component.onCompleted: syncMonthCombo()
+
     Connections {
         target: appController
         function onSettingsChanged() {
             root.selectedFormat = appController.defaultExportFormat === "xlsx" ? "xlsx" : "csv"
         }
+        function onDtrChanged() {
+            root.syncMonthCombo()
+        }
     }
 
     function runExportPicker() {
-        const useXlsx = isDpwhOfficial || selectedFormat === "xlsx"
+        if (isDpwhOfficial) {
+            const folderPath = appController.pickFolder(
+                qsTr("Select Folder for DPWH DTR Files"),
+                ""
+            )
+            if (folderPath.length === 0) {
+                return
+            }
+            const res = appController.exportData("dpwh_dtr", "xlsx", folderPath)
+            exportResultSeverity = res.ok ? "ready" : "error"
+            exportResultMessage = res.message || ""
+            return
+        }
+
+        const useXlsx = selectedFormat === "xlsx"
         const filter = useXlsx
                        ? qsTr("Excel Workbook (*.xlsx);;All files (*)")
                        : qsTr("CSV File (*.csv);;All files (*)")
@@ -54,8 +79,7 @@ Item {
         if (path.length === 0) {
             return
         }
-        const fmt = isDpwhOfficial ? "xlsx" : selectedFormat
-        const res = appController.exportData(selectedDataset, fmt, path)
+        const res = appController.exportData(selectedDataset, selectedFormat, path)
         exportResultSeverity = res.ok ? "ready" : "error"
         exportResultMessage = res.message || ""
     }
@@ -93,10 +117,10 @@ Item {
 
             // Step 1: Choose Dataset
             GroupBox {
-                Layout.fillWidth: true
                 padding: 14
                 title: qsTr("1. Choose Data to Export")
                 font.pointSize: TypeScale.body
+                Layout.fillWidth: true
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -126,7 +150,7 @@ Item {
                         RadioButton {
                             checked: root.selectedDataset === "dpwh_dtr"
                             text: appController.dtrViewState === "loaded"
-                                  ? qsTr("DPWH Official Daily Time Record (.xlsx, 1 sheet per employee)")
+                                  ? qsTr("DPWH Official Daily Time Record (1 .xlsx file per employee, saved to a folder)")
                                   : qsTr("DPWH Official Daily Time Record (no log loaded)")
                             font.pointSize: TypeScale.body
                             onToggled: if (checked) root.selectedDataset = "dpwh_dtr"
@@ -157,15 +181,45 @@ Item {
                         font.pointSize: TypeScale.body
                         onToggled: if (checked) root.selectedDataset = "dtr_raw"
                     }
+
+                    RowLayout {
+                        visible: root.isAttendanceDataset && appController.dtrViewState === "loaded"
+                        spacing: 10
+                        Layout.fillWidth: true
+
+                        Label {
+                            text: qsTr("Attendance Month:")
+                            font.pointSize: TypeScale.body
+                        }
+
+                        ComboBox {
+                            id: exportMonthCombo
+                            objectName: "exportMonthCombo"
+                            font.pointSize: TypeScale.body
+                            model: appController.dtrMonthOptions
+                            popup.y: exportMonthCombo.height
+                            popup.height: Math.min(
+                                exportMonthCombo.popup.contentItem
+                                ? exportMonthCombo.popup.contentItem.implicitHeight + exportMonthCombo.popup.topPadding + exportMonthCombo.popup.bottomPadding
+                                : 240,
+                                Math.min(260, Math.max(120, root.height - 160))
+                            )
+                            Layout.preferredWidth: 250
+                            Accessible.name: qsTr("Attendance Month for Export")
+                            onActivated: appController.selectDtrMonth(currentIndex)
+                        }
+
+                        Item { Accessible.ignored: true; Layout.fillWidth: true }
+                    }
                 }
             }
 
             // Step 2: Choose Format
             GroupBox {
-                Layout.fillWidth: true
                 padding: 14
                 title: qsTr("2. Choose File Format")
                 font.pointSize: TypeScale.body
+                Layout.fillWidth: true
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -182,7 +236,7 @@ Item {
                     RadioButton {
                         checked: root.isDpwhOfficial || root.selectedFormat === "xlsx"
                         text: root.isDpwhOfficial
-                              ? qsTr("Excel Workbook (.xlsx, DPWH 1st DEO compliant layout with seal & undertime)")
+                              ? qsTr("Excel Workbook (.xlsx, saved as EmployeeID-Name-YYYY-MM-DPWH-DTR.xlsx)")
                               : qsTr("Excel Workbook (.xlsx)")
                         font.pointSize: TypeScale.body
                         onToggled: if (checked) root.selectedFormat = "xlsx"
@@ -191,17 +245,17 @@ Item {
             }
 
             StatusBanner {
-                Layout.fillWidth: true
                 visible: root.exportResultMessage.length > 0
                 severity: root.exportResultSeverity
                 message: root.exportResultMessage
                 dismissible: true
+                Layout.fillWidth: true
                 onDismissed: root.exportResultMessage = ""
             }
 
             RowLayout {
-                Layout.fillWidth: true
                 spacing: 10
+                Layout.fillWidth: true
 
                 Button {
                     text: qsTr("Save Blank DPWH Template (.xls)...")
@@ -216,7 +270,7 @@ Item {
                     highlighted: true
                     enabled: root.datasetReady
                     text: root.isDpwhOfficial
-                          ? qsTr("Generate DPWH DTR (.xlsx)...")
+                          ? qsTr("Select Folder & Export DPWH DTRs...")
                           : (root.selectedFormat === "xlsx"
                              ? qsTr("Export Excel (.xlsx)...")
                              : qsTr("Export CSV (.csv)..."))
@@ -227,11 +281,14 @@ Item {
             }
 
             Label {
-                Layout.fillWidth: true
                 visible: !root.datasetReady
-                text: qsTr("Load the selected dataset first before exporting.")
+                text: (root.isAttendanceDataset && appController.dtrViewState === "loaded" && appController.dtrSelectedMonthIsUpcoming)
+                      ? qsTr("No attendance records exist for %1 yet. Choose a month with records above or load a newer attendance file.").arg(appController.dtrSelectedMonthLabel)
+                      : qsTr("Load the selected dataset first before exporting.")
                 font.pointSize: TypeScale.caption
                 color: root.palette.placeholderText
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
             }
 
             Item { implicitHeight: 8; Accessible.ignored: true }

@@ -5,10 +5,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use bk100_env::filesystem::{find_attlog_files, find_file_case_insensitive};
-use bk100_env::paths::local_backup_dir;
+use bk100_env::paths::{local_backup_dir, local_legal_names_path};
 use bk100_env::{run_folder_preflight, EnvPreflightReport};
 
-use crate::attlog::{parse_attlog_file, AttlogDataset};
+use crate::attlog::{parse_attlog_file_with_legal_names, AttlogDataset};
 use crate::backup_meta::{parse_backup_metadata, BackupMetadata};
 use crate::biometrics::{parse_ssrface_dat, parse_template_fp10, FaceRecord, FingerprintRecord};
 use crate::csv_io::{import_roster_csv, CsvImportPreview};
@@ -21,6 +21,7 @@ use crate::CoreError;
 pub struct UsbBackupData {
     pub folder: PathBuf,
     pub users: Vec<UserRecord>,
+    pub legal_names: BTreeMap<String, String>,
     pub fingerprints_by_uid: BTreeMap<u16, Vec<FingerprintRecord>>,
     pub faces_by_uid: BTreeMap<u16, Vec<FaceRecord>>,
     pub backup_meta: Option<BackupMetadata>,
@@ -30,6 +31,23 @@ pub struct UsbBackupData {
 }
 
 impl UsbBackupData {
+    /// Stored Full Legal Name override for `user_id`, or `""` when same as Device Name.
+    pub fn full_legal_name(&self, user_id: &str) -> &str {
+        self.legal_names
+            .get(user_id.trim())
+            .map(String::as_str)
+            .unwrap_or("")
+    }
+
+    /// Name used for DPWH exports and reports (stored legal name if set, otherwise Device Name).
+    pub fn effective_legal_name(&self, user: &UserRecord) -> String {
+        let override_name = self.full_legal_name(&user.user_id).trim();
+        if override_name.is_empty() {
+            user.name.clone()
+        } else {
+            override_name.to_string()
+        }
+    }
     pub fn total_fingerprints(&self) -> usize {
         self.fingerprints_by_uid.values().map(Vec::len).sum()
     }
@@ -123,6 +141,7 @@ pub fn load_usb_folder(folder: &Path) -> Result<UsbBackupData, CoreError> {
     let mut data = UsbBackupData {
         folder: root.clone(),
         users: Vec::new(),
+        legal_names: BTreeMap::new(),
         fingerprints_by_uid: BTreeMap::new(),
         faces_by_uid: BTreeMap::new(),
         backup_meta: None,
@@ -194,13 +213,90 @@ pub fn load_usb_folder(folder: &Path) -> Result<UsbBackupData, CoreError> {
     Ok(data)
 }
 
+/// Load local Full Legal Name overrides keyed by Employee ID (`user_id`).
+pub fn load_legal_names(path: &Path) -> BTreeMap<String, String> {
+    let Ok(bytes) = fs::read(path) else {
+        return BTreeMap::new();
+    };
+    let (decoded, _) = bk100_env::encoding::decode_text_lossy(&bytes);
+    let normalized = bk100_env::encoding::normalize_line_endings(&decoded);
+    let mut reader = csv::ReaderBuilder::new()
+        .trim(csv::Trim::All)
+        .flexible(true)
+        .from_reader(normalized.as_bytes());
+    let mut map = BTreeMap::new();
+    for rec in reader.records().flatten() {
+        let id = rec.get(0).unwrap_or("").trim();
+        let legal = rec.get(1).unwrap_or("").trim();
+        if !id.is_empty() && !legal.is_empty() {
+            map.insert(id.to_string(), legal.to_string());
+        }
+    }
+    map
+}
+
+/// Persist Full Legal Name overrides to local PC storage (never written to the USB root).
+pub fn save_legal_names(path: &Path, map: &BTreeMap<String, String>) -> Result<(), CoreError> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| {
+            CoreError::Io(format!(
+                "Could not create legal names directory '{}': {e}.",
+                parent.display()
+            ))
+        })?;
+    }
+    let mut writer = csv::Writer::from_path(path).map_err(|e| {
+        CoreError::Io(format!(
+            "Could not write legal names file '{}': {e}.",
+            path.display()
+        ))
+    })?;
+    writer
+        .write_record(["employee_id", "full_legal_name"])
+        .map_err(|e| CoreError::Csv(format!("Failed writing legal names header: {e}")))?;
+    for (id, legal) in map {
+        let clean_id = id.trim();
+        let clean_legal = legal.trim();
+        if !clean_id.is_empty() && !clean_legal.is_empty() {
+            writer
+                .write_record([clean_id, clean_legal])
+                .map_err(|e| CoreError::Csv(format!("Failed writing legal names row: {e}")))?;
+        }
+    }
+    writer
+        .flush()
+        .map_err(|e| CoreError::Io(format!("Failed flushing legal names file: {e}")))?;
+    Ok(())
+}
+
+/// Normalize a legal-name map update; blank or identical-to-device values clear the override.
+pub(crate) fn set_legal_name_entry(
+    map: &mut BTreeMap<String, String>,
+    user_id: &str,
+    device_name: &str,
+    full_legal_name: &str,
+) {
+    let key = user_id.trim();
+    if key.is_empty() {
+        return;
+    }
+    let trimmed = full_legal_name.trim();
+    if trimmed.is_empty() || trimmed == device_name.trim() {
+        map.remove(key);
+    } else {
+        map.insert(key.to_string(), trimmed.to_string());
+    }
+}
+
 /// Interactive session state owned by Rust and queried by the C++ Qt 6 UI bridge.
 #[derive(Debug, Default)]
 pub struct AppSession {
     pub backup: Option<UsbBackupData>,
     pub is_new_database: bool,
     pub baseline_by_uid: BTreeMap<u16, [u8; 72]>,
-    pub undo_stack: Vec<Vec<UserRecord>>,
+    pub baseline_legal_names: BTreeMap<String, String>,
+    pub legal_names_path: Option<PathBuf>,
+    pub undo_stack: Vec<(Vec<UserRecord>, BTreeMap<String, String>)>,
     pub preflight: Option<EnvPreflightReport>,
     pub last_error: Option<String>,
     pub last_csv_preview: Option<CsvImportPreview>,
@@ -213,19 +309,40 @@ impl AppSession {
         Self::default()
     }
 
+    /// Construct a session with explicit local path for Full Legal Name storage.
+    pub fn with_legal_names_path(path: Option<PathBuf>) -> Self {
+        Self {
+            legal_names_path: path,
+            ..Self::default()
+        }
+    }
+
+    /// Construct a desktop session using the OS-native local Full Legal Name store.
+    pub fn with_local_storage() -> Self {
+        Self::with_legal_names_path(Some(local_legal_names_path()))
+    }
+
     pub fn load_folder(&mut self, folder: &Path) -> Result<(), String> {
         let preflight = run_folder_preflight(folder);
         match load_usb_folder(folder) {
-            Ok(data) => {
+            Ok(mut data) => {
                 let mut baseline = BTreeMap::new();
                 for user in &data.users {
                     if let Ok(bytes) = user.to_bytes() {
                         baseline.insert(user.uid, bytes);
                     }
                 }
+                if let Some(path) = &self.legal_names_path {
+                    data.legal_names = load_legal_names(path);
+                }
+                let baseline_legal = data.legal_names.clone();
                 let att_files = find_attlog_files(&data.folder);
                 if let Some(first_att) = att_files.first() {
-                    match parse_attlog_file(first_att, &data.users) {
+                    match parse_attlog_file_with_legal_names(
+                        first_att,
+                        &data.users,
+                        &data.legal_names,
+                    ) {
                         Ok(ds) => {
                             self.attlog = Some(ds);
                             self.attlog_error = None;
@@ -242,6 +359,7 @@ impl AppSession {
                 self.backup = Some(data);
                 self.is_new_database = false;
                 self.baseline_by_uid = baseline;
+                self.baseline_legal_names = baseline_legal;
                 self.undo_stack.clear();
                 self.preflight = Some(preflight);
                 self.last_error = None;
@@ -253,6 +371,7 @@ impl AppSession {
                 self.backup = None;
                 self.is_new_database = false;
                 self.baseline_by_uid.clear();
+                self.baseline_legal_names.clear();
                 self.undo_stack.clear();
                 self.preflight = Some(preflight);
                 self.last_error = Some(msg.clone());
@@ -282,9 +401,15 @@ impl AppSession {
         };
 
         let template = crate::user_template::UserDatTemplate::blank();
+        let legal_names = self
+            .legal_names_path
+            .as_deref()
+            .map(load_legal_names)
+            .unwrap_or_default();
         self.backup = Some(UsbBackupData {
             folder,
             users: template.users,
+            legal_names: legal_names.clone(),
             fingerprints_by_uid: BTreeMap::new(),
             faces_by_uid: BTreeMap::new(),
             backup_meta: None,
@@ -294,6 +419,7 @@ impl AppSession {
         });
         self.is_new_database = true;
         self.baseline_by_uid.clear();
+        self.baseline_legal_names = legal_names;
         self.undo_stack.clear();
         self.preflight = preflight;
         self.last_error = None;
@@ -307,6 +433,7 @@ impl AppSession {
         self.backup = None;
         self.is_new_database = false;
         self.baseline_by_uid.clear();
+        self.baseline_legal_names.clear();
         self.undo_stack.clear();
         self.preflight = None;
         self.last_error = None;
@@ -316,12 +443,11 @@ impl AppSession {
     }
 
     pub fn load_attlog_file(&mut self, path: &Path) -> Result<(), String> {
-        let users: &[UserRecord] = self
-            .backup
-            .as_ref()
-            .map(|b| b.users.as_slice())
-            .unwrap_or(&[]);
-        match parse_attlog_file(path, users) {
+        let (users, legal_names): (&[UserRecord], BTreeMap<String, String>) = match &self.backup {
+            Some(b) => (b.users.as_slice(), b.legal_names.clone()),
+            None => (&[], BTreeMap::new()),
+        };
+        match parse_attlog_file_with_legal_names(path, users, &legal_names) {
             Ok(ds) => {
                 self.attlog = Some(ds);
                 self.attlog_error = None;
@@ -343,7 +469,7 @@ impl AppSession {
 
     fn sync_attlog_users(&mut self) {
         if let (Some(att), Some(backup)) = (&mut self.attlog, &self.backup) {
-            att.rejoin_users(&backup.users);
+            att.rejoin_users_with_legal_names(&backup.users, &backup.legal_names);
         }
     }
 
@@ -358,7 +484,17 @@ impl AppSession {
             let Ok(bytes) = u.to_bytes() else {
                 return true;
             };
-            self.baseline_by_uid.get(&u.uid) != Some(&bytes)
+            if self.baseline_by_uid.get(&u.uid) != Some(&bytes) {
+                return true;
+            }
+            let cur_legal = backup.full_legal_name(&u.user_id).trim();
+            let base_legal = self
+                .baseline_legal_names
+                .get(u.user_id.trim())
+                .map(String::as_str)
+                .unwrap_or("")
+                .trim();
+            cur_legal != base_legal
         })
     }
 
@@ -391,7 +527,18 @@ impl AppSession {
         let mut status = match self.baseline_by_uid.get(&user.uid) {
             None => "New".to_string(),
             Some(orig) => {
-                if user.to_bytes().ok().as_ref() == Some(orig) {
+                let cur_legal = self
+                    .backup
+                    .as_ref()
+                    .map(|b| b.full_legal_name(&user.user_id).trim())
+                    .unwrap_or("");
+                let base_legal = self
+                    .baseline_legal_names
+                    .get(user.user_id.trim())
+                    .map(String::as_str)
+                    .unwrap_or("")
+                    .trim();
+                if user.to_bytes().ok().as_ref() == Some(orig) && cur_legal == base_legal {
                     "Saved".to_string()
                 } else {
                     "Edited".to_string()
@@ -416,11 +563,20 @@ impl AppSession {
 
     fn push_undo_snapshot(&mut self) {
         if let Some(backup) = &self.backup {
-            self.undo_stack.push(backup.users.clone());
+            self.undo_stack
+                .push((backup.users.clone(), backup.legal_names.clone()));
         }
     }
 
     pub fn add_user(&mut self, record: UserRecord) -> Result<(), String> {
+        self.add_user_with_legal_name(record, "")
+    }
+
+    pub fn add_user_with_legal_name(
+        &mut self,
+        record: UserRecord,
+        full_legal_name: &str,
+    ) -> Result<(), String> {
         let Some(backup) = &self.backup else {
             return Err("No USB folder is loaded.".to_string());
         };
@@ -430,6 +586,12 @@ impl AppSession {
         }
         self.push_undo_snapshot();
         if let Some(backup) = &mut self.backup {
+            set_legal_name_entry(
+                &mut backup.legal_names,
+                &record.user_id,
+                &record.name,
+                full_legal_name,
+            );
             backup.users.push(record);
         }
         self.sync_attlog_users();
@@ -437,6 +599,25 @@ impl AppSession {
     }
 
     pub fn edit_user(&mut self, original_uid: u16, record: UserRecord) -> Result<(), String> {
+        let existing_legal = self
+            .backup
+            .as_ref()
+            .and_then(|b| {
+                b.users
+                    .iter()
+                    .find(|u| u.uid == original_uid)
+                    .map(|u| b.full_legal_name(&u.user_id).to_string())
+            })
+            .unwrap_or_default();
+        self.edit_user_with_legal_name(original_uid, record, &existing_legal)
+    }
+
+    pub fn edit_user_with_legal_name(
+        &mut self,
+        original_uid: u16,
+        record: UserRecord,
+        full_legal_name: &str,
+    ) -> Result<(), String> {
         let Some(backup) = &self.backup else {
             return Err("No USB folder is loaded.".to_string());
         };
@@ -450,8 +631,18 @@ impl AppSession {
         let Some(idx) = backup.users.iter().position(|u| u.uid == original_uid) else {
             return Err(format!("Employee with internal UID {original_uid} was not found."));
         };
+        let old_id = backup.users[idx].user_id.trim().to_string();
         self.push_undo_snapshot();
         if let Some(backup) = &mut self.backup {
+            if old_id != record.user_id.trim() {
+                backup.legal_names.remove(&old_id);
+            }
+            set_legal_name_entry(
+                &mut backup.legal_names,
+                &record.user_id,
+                &record.name,
+                full_legal_name,
+            );
             backup.users[idx] = record;
         }
         self.sync_attlog_users();
@@ -467,7 +658,8 @@ impl AppSession {
         };
         self.push_undo_snapshot();
         if let Some(backup) = &mut self.backup {
-            backup.users.remove(idx);
+            let removed = backup.users.remove(idx);
+            backup.legal_names.remove(removed.user_id.trim());
         }
         self.sync_attlog_users();
         Ok(())
@@ -492,6 +684,11 @@ impl AppSession {
         }
         self.push_undo_snapshot();
         if let Some(backup) = &mut self.backup {
+            for u in &backup.users {
+                if target_set.contains(&u.uid) {
+                    backup.legal_names.remove(u.user_id.trim());
+                }
+            }
             backup.users.retain(|u| !target_set.contains(&u.uid));
         }
         self.sync_attlog_users();
@@ -499,11 +696,12 @@ impl AppSession {
     }
 
     pub fn undo(&mut self) -> bool {
-        let Some(prev) = self.undo_stack.pop() else {
+        let Some((prev_users, prev_legal)) = self.undo_stack.pop() else {
             return false;
         };
         if let Some(backup) = &mut self.backup {
-            backup.users = prev;
+            backup.users = prev_users;
+            backup.legal_names = prev_legal;
             self.sync_attlog_users();
             true
         } else {
@@ -538,6 +736,7 @@ impl AppSession {
         let count = preview.added_count + preview.updated_count;
         if let Some(backup) = &mut self.backup {
             backup.users = preview.merged_users;
+            backup.legal_names = preview.merged_legal_names;
         }
         self.sync_attlog_users();
         Ok(count)
@@ -566,6 +765,11 @@ impl AppSession {
         let report =
             write_user_dat_safe(&backup.users, &dest, &backup_dir).map_err(|e| e.to_string())?;
 
+        if let Some(path) = &self.legal_names_path {
+            save_legal_names(path, &backup.legal_names).map_err(|e| e.to_string())?;
+        }
+        let updated_legal = backup.legal_names.clone();
+
         // Update baseline when saving back to the open folder or saving a new database for the first time.
         let adopt_folder = backup.folder.as_os_str().is_empty()
             || fs::canonicalize(&dest).ok() == fs::canonicalize(&backup.folder).ok();
@@ -577,6 +781,7 @@ impl AppSession {
                 }
             }
             self.baseline_by_uid = new_base;
+            self.baseline_legal_names = updated_legal;
             self.is_new_database = false;
             if let Some(b) = &mut self.backup {
                 b.folder = fs::canonicalize(&dest).unwrap_or_else(|_| dest.clone());
@@ -584,6 +789,8 @@ impl AppSession {
                     .insert("user.dat".to_string(), report.byte_len as u64);
             }
             self.preflight = Some(run_folder_preflight(&dest));
+        } else if self.legal_names_path.is_some() {
+            self.baseline_legal_names = updated_legal;
         }
 
         Ok(report)

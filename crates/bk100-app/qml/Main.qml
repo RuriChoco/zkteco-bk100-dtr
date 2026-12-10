@@ -33,7 +33,7 @@ ApplicationWindow {
     minimumWidth: 800
     minimumHeight: 540
     title: appController.isDirty
-           ? qsTr("ZKTeco BK100Pro for DPWH R-IX *")
+           ? qsTr("ZKTeco BK100Pro for DPWH R-IX (Unsaved Changes)")
            : qsTr("ZKTeco BK100Pro for DPWH R-IX")
 
     Binding { target: Theme; property: "dark"; value: appController.isDark }

@@ -199,4 +199,29 @@ mod tests {
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).expect("restore 0755");
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn volume_uuid_prefix_is_stable_safe_and_distinct_per_folder() {
+        let root = make_temp_dir("uuid_prefix");
+        let usb_a = root.join("usb_a");
+        let usb_b = root.join("usb_b");
+        fs::create_dir_all(&usb_a).expect("create usb_a");
+        fs::create_dir_all(&usb_b).expect("create usb_b");
+
+        let prefix_a1 = filesystem::volume_uuid_prefix(&usb_a);
+        let prefix_a2 = filesystem::volume_uuid_prefix(&usb_a);
+        let prefix_b = filesystem::volume_uuid_prefix(&usb_b);
+
+        assert!(!prefix_a1.is_empty());
+        assert_eq!(prefix_a1, prefix_a2);
+        assert_ne!(prefix_a1, prefix_b);
+        assert!(prefix_a1
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        assert!(prefix_b
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }

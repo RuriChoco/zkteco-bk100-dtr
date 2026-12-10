@@ -1,6 +1,6 @@
 //! OS-native local backup storage paths so .bak files never clutter the USB flash drive.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const APP_DIR_NAME: &str = "bk100-dpwh-rix";
 
@@ -42,7 +42,15 @@ pub fn local_backup_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("backups"))
 }
 
-/// Return the local PC CSV file storing employee Full Legal Names for DPWH exports.
-pub fn local_legal_names_path() -> PathBuf {
-    local_app_data_dir().join("legal_names.csv")
+/// Return the drive-UUID-prefixed local legal names CSV path inside `base_dir` for `folder`.
+pub fn local_legal_names_path_in(base_dir: &Path, folder: &Path) -> PathBuf {
+    base_dir.join(format!(
+        "{}_legal_names.csv",
+        crate::filesystem::volume_uuid_prefix(folder)
+    ))
+}
+
+/// Return the local PC drive-UUID-prefixed CSV file storing employee Full Legal Names for `folder`.
+pub fn local_legal_names_path_for_folder(folder: &Path) -> PathBuf {
+    local_legal_names_path_in(&local_app_data_dir(), folder)
 }

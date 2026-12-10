@@ -61,7 +61,7 @@ Click **Open Employee Staff Data** from the Home screen. Here you can view, sear
    - **Employee ID:** the number the employee types on the machine keypad (must be unique for every person).
    - **Device Name:** the short name stored inside the BK100 Pro (`user.dat`, up to 23 characters). Avoid special characters like `Ñ` or `ñ` here because the machine screen cannot display them cleanly.
    - **Full legal name is the same as Device Name:** keep this checked when the machine name is already their exact full name so you do not have to type it twice. Uncheck it if the employee has `Ñ`/`ñ` or a name longer than 23 characters.
-   - **Full Legal Name:** the complete legal name printed on DPWH `.xlsx` DTR forms and filenames (supports `Ñ`/`ñ` and long names; stored locally on your PC so your USB drive stays clean).
+   - **Full Legal Name:** the complete legal name printed on DPWH `.xlsx` DTR forms and filenames (supports `Ñ`/`ñ` and long names; saved beside `user.dat` in `legal_names.csv` and mirrored locally by drive UUID so different USB drives never conflict).
    - **Role:** choose **Employee** for regular staff, or **Super Admin** for the person allowed to open the machine's admin menu.
    - **Passcode:** optional for regular employees (up to 8 digits), **required for Super Admin** so nobody gets locked out of the machine.
    - **RFID Card #:** optional; leave blank if your office does not use ID cards.

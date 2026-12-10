@@ -505,12 +505,9 @@ fn build_dpwh_sheet_xml(
         }
     }
 
-    let period_label = format!("{} {year}", month_name(month));
-    let display_emp = if emp_name.trim().is_empty() || emp_name == "No name set" {
-        format!("ID {emp_id}")
-    } else {
-        format!("{emp_name} (ID {emp_id})")
-    };
+    let max_day = days_in_month(year, month);
+    let m = month_name(month);
+    let period_label = format!("{m} 01, {year} - {m} {max_day:02}, {year}");
     let sig_name = if emp_name.trim().is_empty() || emp_name == "No name set" {
         format!("EMPLOYEE ID {emp_id}")
     } else {
@@ -575,14 +572,11 @@ xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">
         cell_blank("I9", 8),
     ));
 
-    // Row 10: Saturday/Sunday + Employee Name/ID
+    // Row 10: Saturday/Sunday hours (employee identity belongs only on the signature line below)
     out.push_str(&format!(
-        "<row r=\"10\" ht=\"14\" customHeight=\"1\">{}{}{}{}{}</row>",
+        "<row r=\"10\" ht=\"14\" customHeight=\"1\">{}{}</row>",
         cell_str("A10", 6, "Saturday/Sunday"),
         cell_str("C10", 6, "A.M. 08:00-12:00    P.M. 01:00-05:00"),
-        cell_str("G10", 7, "Employee: "),
-        cell_str("H10", 15, &display_emp),
-        cell_blank("I10", 15),
     ));
 
     out.push_str("<row r=\"11\" ht=\"8\" customHeight=\"1\"/>");
@@ -614,7 +608,6 @@ xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">
     ));
 
     // Rows 14-44: Days 1 through 31
-    let max_day = days_in_month(year, month);
     let mut total_undertime_mins: u32 = 0;
     let mut weekend_merges: Vec<String> = Vec::new();
     let cell_text_or_blank = |cell_ref: &str, style: usize, text: &str| -> String {
@@ -763,7 +756,7 @@ xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">
         cell_str("H52", 16, "Signature Over Printed Name")
     ));
 
-    // Rows 53-57: Recommending for Approval / Approved by
+    // Rows 53-56: Recommending for Approval, Approved by, and Timekeeper stamp line
     out.push_str(&format!(
         "<row r=\"53\" ht=\"14\" customHeight=\"1\">{}{}</row>",
         cell_str("A53", 17, "Recommending for Approval:"),
@@ -772,13 +765,14 @@ xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">
     out.push_str("<row r=\"54\" ht=\"14\" customHeight=\"1\"/>");
     out.push_str("<row r=\"55\" ht=\"12\" customHeight=\"1\"/>");
     out.push_str(&format!(
-        "<row r=\"56\" ht=\"14\" customHeight=\"1\">{}{}{}{}{}{}</row>",
+        "<row r=\"56\" ht=\"14\" customHeight=\"1\">{}{}{}{}{}{}{}</row>",
         cell_blank("A56", 8),
         cell_blank("B56", 8),
         cell_blank("C56", 8),
         cell_blank("E56", 8),
         cell_blank("F56", 8),
-        cell_blank("G56", 8),
+        cell_blank("H56", 8),
+        cell_blank("I56", 8),
     ));
 
     out.push_str("</sheetData>");
@@ -797,7 +791,6 @@ xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">
         "H9:I9".to_string(),
         "A10:B10".to_string(),
         "C10:F10".to_string(),
-        "H10:I10".to_string(),
         "A12:A13".to_string(),
         "B12:C12".to_string(),
         "D12:E12".to_string(),
@@ -813,9 +806,10 @@ xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">
         "H51:I51".to_string(),
         "H52:I52".to_string(),
         "A53:C53".to_string(),
-        "E53:G53".to_string(),
+        "E53:F53".to_string(),
         "A56:C56".to_string(),
-        "E56:G56".to_string(),
+        "E56:F56".to_string(),
+        "H56:I56".to_string(),
     ]);
 
     out.push_str(&format!("<mergeCells count=\"{}\">", merges.len()));
@@ -958,7 +952,7 @@ const DPWH_STYLES_XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalo
 <xf numFmtId=\"0\" fontId=\"4\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyAlignment=\"1\"><alignment horizontal=\"left\" vertical=\"center\"/></xf>\
 <xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyAlignment=\"1\"><alignment horizontal=\"left\" vertical=\"center\"/></xf>\
 <xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyAlignment=\"1\"><alignment horizontal=\"right\" vertical=\"center\"/></xf>\
-<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"1\" xfId=\"0\" applyFont=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>\
+<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"1\" xfId=\"0\" applyFont=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\" shrinkToFit=\"1\"/></xf>\
 <xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"2\" xfId=\"0\" applyFont=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>\
 <xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"2\" xfId=\"0\" applyFont=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>\
 <xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"2\" xfId=\"0\" applyFont=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"left\" vertical=\"center\"/></xf>\

@@ -811,14 +811,17 @@ mod tests {
         use crate::dpwh_dtr::export_dpwh_dtr_folder;
         use crate::user_dat::PRIVILEGE_EMPLOYEE;
         use crate::user_template::UserDatTemplate;
+        use bk100_env::paths::local_legal_names_path_in;
 
         let temp = make_temp_dir("full_legal_name");
-        let usb_dir = temp.join("usb_root");
-        let legal_csv = temp.join("app_data").join("legal_names.csv");
-        fs::create_dir_all(&usb_dir).expect("create usb dir");
+        let usb_a = temp.join("usb_a");
+        let usb_b = temp.join("usb_b");
+        let local_dir = temp.join("app_data");
+        fs::create_dir_all(&usb_a).expect("create usb_a");
+        fs::create_dir_all(&usb_b).expect("create usb_b");
 
-        let mut session = AppSession::with_legal_names_path(Some(legal_csv.clone()));
-        session.create_new_database(Some(&usb_dir)).expect("create db");
+        let mut session = AppSession::with_local_legal_names_dir(Some(local_dir.clone()));
+        session.create_new_database(Some(&usb_a)).expect("create db");
 
         let rec1 = UserDatTemplate::new_record(1, "101", "Penaflorida, M. C.", PRIVILEGE_EMPLOYEE);
         let legal1 = "Ma. Concepcion Peñaflorida-Dela Cruz";
@@ -837,22 +840,83 @@ mod tests {
         );
         assert_eq!(session.backup.as_ref().unwrap().full_legal_name("102"), "");
 
-        // Undo removes rec2, then redo-free Undo restores rec2 and legal map before saving.
+        // Undo removes rec2 before saving.
         assert!(session.undo());
         assert_eq!(session.backup.as_ref().unwrap().users.len(), 1);
-        session.save_to_usb(Some(&usb_dir)).expect("save to usb");
+        session.save_to_usb(Some(&usb_a)).expect("save to usb_a");
 
-        // USB root must contain ONLY user.dat (legal_names.csv lives strictly on local PC storage).
-        let usb_entries: Vec<String> = fs::read_dir(&usb_dir)
+        // USB root holds user.dat and legal_names.csv only (no .bak or .tmp), and local PC holds UUID-prefixed copy.
+        let mut usb_entries: Vec<String> = fs::read_dir(&usb_a)
             .unwrap()
             .flatten()
             .map(|e| e.file_name().to_string_lossy().to_string())
             .collect();
-        assert_eq!(usb_entries, vec!["user.dat".to_string()]);
-        assert!(legal_csv.is_file());
+        usb_entries.sort();
+        assert_eq!(
+            usb_entries,
+            vec!["legal_names.csv".to_string(), "user.dat".to_string()]
+        );
+        let usb_legal_a = usb_a.join("legal_names.csv");
+        let local_legal_a = local_legal_names_path_in(&local_dir, &usb_a);
+        assert!(local_legal_a.is_file());
+        assert_eq!(
+            fs::read_to_string(&usb_legal_a).unwrap(),
+            fs::read_to_string(&local_legal_a).unwrap()
+        );
 
-        // Reload USB folder + attlog into a fresh session using the same local legal_names.csv path.
-        let att_path = usb_dir.join("1_attlog.dat");
+        // Save a second USB folder with overlapping Employee ID 101 and confirm distinct local UUID files.
+        let mut session_b = AppSession::with_local_legal_names_dir(Some(local_dir.clone()));
+        session_b.create_new_database(Some(&usb_b)).expect("create db b");
+        let legal_b = "Roberto Niñonuevo";
+        session_b
+            .add_user_with_legal_name(
+                UserDatTemplate::new_record(1, "101", "Ninonuevo, R.", PRIVILEGE_EMPLOYEE),
+                legal_b,
+            )
+            .expect("add user b");
+        session_b.save_to_usb(Some(&usb_b)).expect("save to usb_b");
+        let local_legal_b = local_legal_names_path_in(&local_dir, &usb_b);
+        assert_ne!(local_legal_a, local_legal_b);
+        assert!(local_legal_b.is_file());
+
+        // Dual-side check 1: deleting USB legal_names.csv recovers from local UUID copy with a warning.
+        fs::remove_file(&usb_legal_a).expect("remove usb_a legal_names.csv");
+        let mut recovered = AppSession::with_local_legal_names_dir(Some(local_dir.clone()));
+        recovered.load_folder(&usb_a).expect("reload usb_a missing usb csv");
+        let b_rec = recovered.backup.as_ref().unwrap();
+        assert_eq!(b_rec.full_legal_name("101"), legal1);
+        assert!(b_rec
+            .warnings
+            .iter()
+            .any(|w| w.contains("missing legal_names.csv")));
+
+        // Dual-side check 2: mismatched USB legal_names.csv loads USB copy, warns, and save_to_usb re-syncs.
+        fs::write(&usb_legal_a, "employee_id,full_legal_name\n101,USB Updated Name\n")
+            .expect("write different usb csv");
+        recovered.load_folder(&usb_a).expect("reload usb_a mismatch");
+        let b_mis = recovered.backup.as_ref().unwrap();
+        assert_eq!(b_mis.full_legal_name("101"), "USB Updated Name");
+        assert!(b_mis
+            .warnings
+            .iter()
+            .any(|w| w.contains("differs from the local PC copy")));
+        recovered.save_to_usb(Some(&usb_a)).expect("re-sync both");
+        assert_eq!(
+            fs::read_to_string(&usb_legal_a).unwrap(),
+            fs::read_to_string(&local_legal_a).unwrap()
+        );
+
+        // Restore legal1 cleanly for DPWH export and CSV round-trip checks, keeping usb_b isolated.
+        let mut rec_restore =
+            UserDatTemplate::new_record(1, "101", "Penaflorida, M. C.", PRIVILEGE_EMPLOYEE);
+        rec_restore.uid = 1;
+        recovered
+            .edit_user_with_legal_name(1, rec_restore, legal1)
+            .expect("restore legal1");
+        recovered.save_to_usb(Some(&usb_a)).expect("save restored legal1");
+
+        // Reload USB folder + attlog into a fresh session and check usb_b stayed isolated.
+        let att_path = usb_a.join("1_attlog.dat");
         fs::write(
             &att_path,
             "101\t2026-12-03 08:00:00\t1\t0\t1\t0\n\
@@ -862,8 +926,12 @@ mod tests {
         )
         .unwrap();
 
-        let mut reloaded = AppSession::with_legal_names_path(Some(legal_csv.clone()));
-        reloaded.load_folder(&usb_dir).expect("reload usb folder");
+        let mut reloaded_b = AppSession::with_local_legal_names_dir(Some(local_dir.clone()));
+        reloaded_b.load_folder(&usb_b).expect("reload usb_b");
+        assert_eq!(reloaded_b.backup.as_ref().unwrap().full_legal_name("101"), legal_b);
+
+        let mut reloaded = AppSession::with_local_legal_names_dir(Some(local_dir.clone()));
+        reloaded.load_folder(&usb_a).expect("reload usb_a");
         let b2 = reloaded.backup.as_ref().unwrap();
         assert_eq!(b2.full_legal_name("101"), legal1);
         assert_eq!(b2.effective_legal_name(&b2.users[0]), legal1);
@@ -876,11 +944,19 @@ mod tests {
         let dpwh_dir = temp.join("dpwh_export");
         let bulk = export_dpwh_dtr_folder(&report.daily_rows, &dpwh_dir).expect("bulk export");
         assert_eq!(bulk.file_count, 1);
-        let expected_xlsx = dpwh_dir.join("101-Ma. Concepcion Peñaflorida-Dela Cruz-2026-12-DPWH-DTR.xlsx");
+        let expected_xlsx =
+            dpwh_dir.join("101-Ma. Concepcion Peñaflorida-Dela Cruz-2026-12-DPWH-DTR.xlsx");
         assert!(expected_xlsx.is_file());
         let xlsx_text = String::from_utf8_lossy(&fs::read(&expected_xlsx).unwrap()).into_owned();
-        assert!(xlsx_text.contains(legal1));
+        assert!(xlsx_text.contains("December 01, 2026 - December 31, 2026"));
         assert!(xlsx_text.contains("MA. CONCEPCION PEÑAFLORIDA-DELA CRUZ"));
+        assert!(!xlsx_text.contains("Employee: "));
+        assert!(!xlsx_text.contains("H10:I10"));
+        assert!(xlsx_text.contains("<mergeCell ref=\"A56:C56\"/>"));
+        assert!(xlsx_text.contains("<mergeCell ref=\"E56:F56\"/>"));
+        assert!(xlsx_text.contains("<mergeCell ref=\"H56:I56\"/>"));
+        assert!(xlsx_text.contains("<c r=\"H56\" s=\"8\"/>"));
+        assert!(xlsx_text.contains("<c r=\"I56\" s=\"8\"/>"));
 
         // Export CSV -> reload into blank session -> verifies round-trip of full_legal_name.
         let roster_csv = temp.join("roster_with_legal.csv");
@@ -891,7 +967,8 @@ mod tests {
 
         let mut blank = AppSession::new();
         blank.create_new_database(None).unwrap();
-        let preview = import_roster_csv(&roster_csv, blank.backup.as_ref().unwrap()).expect("preview");
+        let preview =
+            import_roster_csv(&roster_csv, blank.backup.as_ref().unwrap()).expect("preview");
         assert_eq!(preview.error_count, 0);
         assert_eq!(
             preview.merged_legal_names.get("101").map(String::as_str),

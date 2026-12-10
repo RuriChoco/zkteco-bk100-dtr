@@ -244,3 +244,119 @@ fn detect_usb_drives_platform() -> Vec<UsbDrive> {
 fn detect_usb_drives_platform() -> Vec<UsbDrive> {
     Vec::new()
 }
+
+fn fnv1a_64_hex(bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
+}
+
+fn sanitize_uuid_token(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn find_linux_volume_uuid(canon_dir: &Path) -> Option<(PathBuf, String)> {
+    let mounts = fs::read_to_string("/proc/mounts").ok()?;
+    let mut best_match: Option<(usize, PathBuf, String)> = None;
+
+    for line in mounts.lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() < 2 {
+            continue;
+        }
+        let mount_path = PathBuf::from(decode_mount_escapes(parts[1]));
+        if !canon_dir.starts_with(&mount_path) {
+            continue;
+        }
+        let depth = mount_path.as_os_str().len();
+        if best_match
+            .as_ref()
+            .is_none_or(|(best_depth, _, _)| depth > *best_depth)
+        {
+            best_match = Some((depth, mount_path, parts[0].to_string()));
+        }
+    }
+
+    let (_, mount_path, dev_spec) = best_match?;
+    let canon_dev = fs::canonicalize(&dev_spec).ok()?;
+    let entries = fs::read_dir("/dev/disk/by-uuid").ok()?;
+    for entry in entries.flatten() {
+        let link_path = entry.path();
+        if let Ok(target) = fs::canonicalize(&link_path) {
+            if target == canon_dev {
+                let raw_uuid = entry.file_name().to_string_lossy().to_string();
+                let clean = sanitize_uuid_token(&raw_uuid);
+                if !clean.is_empty() {
+                    return Some((mount_path, clean));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Return a filename-safe drive UUID prefix for `dir` so local caches stay isolated per drive.
+pub fn volume_uuid_prefix(dir: &Path) -> String {
+    let canon_dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+
+    #[cfg(target_os = "linux")]
+    {
+        if let Some((mount_path, uuid)) = find_linux_volume_uuid(&canon_dir) {
+            if canon_dir == mount_path {
+                return uuid;
+            }
+            if let Ok(rel) = canon_dir.strip_prefix(&mount_path) {
+                let rel_str = rel.to_string_lossy();
+                if !rel_str.is_empty() {
+                    return format!("{uuid}-{}", fnv1a_64_hex(rel_str.as_bytes()));
+                }
+            }
+            return uuid;
+        }
+        return format!("vol-{}", fnv1a_64_hex(canon_dir.to_string_lossy().as_bytes()));
+    }
+
+    #[cfg(windows)]
+    {
+        let raw = canon_dir.to_string_lossy();
+        let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+        let bytes = stripped.as_bytes();
+        if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\' {
+            let root_str = format!("{}:\\", (bytes[0] as char).to_ascii_uppercase());
+            let wide_root: Vec<u16> = root_str.encode_utf16().chain(std::iter::once(0)).collect();
+            let mut serial: u32 = 0;
+            let ok = unsafe {
+                win_api::GetVolumeInformationW(
+                    wide_root.as_ptr(),
+                    std::ptr::null_mut(),
+                    0,
+                    &mut serial,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    0,
+                )
+            };
+            if ok != 0 && serial != 0 {
+                let uuid = sanitize_uuid_token(&format!("{:04X}-{:04X}", serial >> 16, serial & 0xFFFF));
+                let rel = &stripped[3..];
+                if rel.is_empty() {
+                    return uuid;
+                }
+                return format!("{uuid}-{}", fnv1a_64_hex(rel.to_ascii_lowercase().as_bytes()));
+            }
+        }
+        return format!("vol-{}", fnv1a_64_hex(stripped.to_ascii_lowercase().as_bytes()));
+    }
+
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        format!("vol-{}", fnv1a_64_hex(canon_dir.to_string_lossy().as_bytes()))
+    }
+}

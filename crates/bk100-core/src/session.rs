@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use bk100_env::filesystem::{find_attlog_files, find_file_case_insensitive};
-use bk100_env::paths::{local_backup_dir, local_legal_names_path};
+use bk100_env::paths::{local_app_data_dir, local_backup_dir, local_legal_names_path_in};
 use bk100_env::{run_folder_preflight, EnvPreflightReport};
 
 use crate::attlog::{parse_attlog_file_with_legal_names, AttlogDataset};
@@ -235,7 +235,7 @@ pub fn load_legal_names(path: &Path) -> BTreeMap<String, String> {
     map
 }
 
-/// Persist Full Legal Name overrides to local PC storage (never written to the USB root).
+/// Persist Full Legal Name overrides atomically to `path` via a temp file rename.
 pub fn save_legal_names(path: &Path, map: &BTreeMap<String, String>) -> Result<(), CoreError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| {
@@ -245,27 +245,49 @@ pub fn save_legal_names(path: &Path, map: &BTreeMap<String, String>) -> Result<(
             ))
         })?;
     }
-    let mut writer = csv::Writer::from_path(path).map_err(|e| {
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("legal_names.csv");
+    let tmp_path = path.with_file_name(format!("{file_name}.tmp"));
+
+    let write_res = (|| -> Result<(), CoreError> {
+        let mut writer = csv::Writer::from_path(&tmp_path).map_err(|e| {
+            CoreError::Io(format!(
+                "Could not write temporary legal names file '{}': {e}.",
+                tmp_path.display()
+            ))
+        })?;
+        writer
+            .write_record(["employee_id", "full_legal_name"])
+            .map_err(|e| CoreError::Csv(format!("Failed writing legal names header: {e}")))?;
+        for (id, legal) in map {
+            let clean_id = id.trim();
+            let clean_legal = legal.trim();
+            if !clean_id.is_empty() && !clean_legal.is_empty() {
+                writer
+                    .write_record([clean_id, clean_legal])
+                    .map_err(|e| CoreError::Csv(format!("Failed writing legal names row: {e}")))?;
+            }
+        }
+        writer
+            .flush()
+            .map_err(|e| CoreError::Io(format!("Failed flushing legal names file: {e}")))?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    fs::rename(&tmp_path, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp_path);
         CoreError::Io(format!(
-            "Could not write legal names file '{}': {e}.",
+            "Failed replacing legal names file '{}': {e}.",
             path.display()
         ))
     })?;
-    writer
-        .write_record(["employee_id", "full_legal_name"])
-        .map_err(|e| CoreError::Csv(format!("Failed writing legal names header: {e}")))?;
-    for (id, legal) in map {
-        let clean_id = id.trim();
-        let clean_legal = legal.trim();
-        if !clean_id.is_empty() && !clean_legal.is_empty() {
-            writer
-                .write_record([clean_id, clean_legal])
-                .map_err(|e| CoreError::Csv(format!("Failed writing legal names row: {e}")))?;
-        }
-    }
-    writer
-        .flush()
-        .map_err(|e| CoreError::Io(format!("Failed flushing legal names file: {e}")))?;
     Ok(())
 }
 
@@ -295,7 +317,7 @@ pub struct AppSession {
     pub is_new_database: bool,
     pub baseline_by_uid: BTreeMap<u16, [u8; 72]>,
     pub baseline_legal_names: BTreeMap<String, String>,
-    pub legal_names_path: Option<PathBuf>,
+    pub local_legal_names_dir: Option<PathBuf>,
     pub undo_stack: Vec<(Vec<UserRecord>, BTreeMap<String, String>)>,
     pub preflight: Option<EnvPreflightReport>,
     pub last_error: Option<String>,
@@ -309,17 +331,17 @@ impl AppSession {
         Self::default()
     }
 
-    /// Construct a session with explicit local path for Full Legal Name storage.
-    pub fn with_legal_names_path(path: Option<PathBuf>) -> Self {
+    /// Construct a session with explicit local directory for drive-UUID-prefixed legal names cache.
+    pub fn with_local_legal_names_dir(dir: Option<PathBuf>) -> Self {
         Self {
-            legal_names_path: path,
+            local_legal_names_dir: dir,
             ..Self::default()
         }
     }
 
-    /// Construct a desktop session using the OS-native local Full Legal Name store.
+    /// Construct a desktop session using the OS-native local Full Legal Name directory.
     pub fn with_local_storage() -> Self {
-        Self::with_legal_names_path(Some(local_legal_names_path()))
+        Self::with_local_legal_names_dir(Some(local_app_data_dir()))
     }
 
     pub fn load_folder(&mut self, folder: &Path) -> Result<(), String> {
@@ -332,9 +354,63 @@ impl AppSession {
                         baseline.insert(user.uid, bytes);
                     }
                 }
-                if let Some(path) = &self.legal_names_path {
-                    data.legal_names = load_legal_names(path);
-                }
+                let usb_legal_opt = find_file_case_insensitive(&data.folder, "legal_names.csv");
+                let usb_exists = usb_legal_opt.is_some();
+                let usb_map = if let Some(usb_path) = &usb_legal_opt {
+                    let rel = usb_path
+                        .strip_prefix(&data.folder)
+                        .unwrap_or(usb_path)
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    let size = fs::metadata(usb_path).map(|m| m.len()).unwrap_or(0);
+                    data.files_found.insert(rel, size);
+                    load_legal_names(usb_path)
+                } else {
+                    BTreeMap::new()
+                };
+
+                let (local_path_opt, local_exists, local_map) =
+                    if let Some(local_dir) = &self.local_legal_names_dir {
+                        let local_path = local_legal_names_path_in(local_dir, &data.folder);
+                        let exists = local_path.is_file();
+                        let map = if exists {
+                            load_legal_names(&local_path)
+                        } else {
+                            BTreeMap::new()
+                        };
+                        (Some(local_path), exists, map)
+                    } else {
+                        (None, false, BTreeMap::new())
+                    };
+
+                // Reconcile USB legal_names.csv (portable) with UUID-prefixed local cache.
+                data.legal_names = if usb_exists && local_exists && usb_map != local_map {
+                    let local_name = local_path_opt
+                        .as_ref()
+                        .and_then(|p| p.file_name())
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("local cache");
+                    data.warnings.push(format!(
+                        "USB legal_names.csv differs from the local PC copy ({local_name}). Loaded the USB copy; click Save to USB Drive to sync both copies."
+                    ));
+                    usb_map
+                } else if usb_exists {
+                    usb_map
+                } else if local_exists && !local_map.is_empty() {
+                    let local_name = local_path_opt
+                        .as_ref()
+                        .and_then(|p| p.file_name())
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("local cache");
+                    data.warnings.push(format!(
+                        "USB folder is missing legal_names.csv; restored {} Full Legal Name(s) from the local PC copy ({local_name}). Click Save to USB Drive to restore the USB copy.",
+                        local_map.len()
+                    ));
+                    local_map
+                } else {
+                    BTreeMap::new()
+                };
+
                 let baseline_legal = data.legal_names.clone();
                 let att_files = find_attlog_files(&data.folder);
                 if let Some(first_att) = att_files.first() {
@@ -401,11 +477,7 @@ impl AppSession {
         };
 
         let template = crate::user_template::UserDatTemplate::blank();
-        let legal_names = self
-            .legal_names_path
-            .as_deref()
-            .map(load_legal_names)
-            .unwrap_or_default();
+        let legal_names = BTreeMap::new();
         self.backup = Some(UsbBackupData {
             folder,
             users: template.users,
@@ -765,8 +837,21 @@ impl AppSession {
         let report =
             write_user_dat_safe(&backup.users, &dest, &backup_dir).map_err(|e| e.to_string())?;
 
-        if let Some(path) = &self.legal_names_path {
-            save_legal_names(path, &backup.legal_names).map_err(|e| e.to_string())?;
+        let usb_legal_path = find_file_case_insensitive(&dest, "legal_names.csv")
+            .unwrap_or_else(|| dest.join("legal_names.csv"));
+        let local_legal_path = self
+            .local_legal_names_dir
+            .as_deref()
+            .map(|dir| local_legal_names_path_in(dir, &dest));
+
+        if !backup.legal_names.is_empty()
+            || usb_legal_path.is_file()
+            || local_legal_path.as_ref().is_some_and(|p| p.is_file())
+        {
+            save_legal_names(&usb_legal_path, &backup.legal_names).map_err(|e| e.to_string())?;
+            if let Some(local_p) = &local_legal_path {
+                save_legal_names(local_p, &backup.legal_names).map_err(|e| e.to_string())?;
+            }
         }
         let updated_legal = backup.legal_names.clone();
 
@@ -787,10 +872,18 @@ impl AppSession {
                 b.folder = fs::canonicalize(&dest).unwrap_or_else(|_| dest.clone());
                 b.files_found
                     .insert("user.dat".to_string(), report.byte_len as u64);
+                if usb_legal_path.is_file() {
+                    let size = fs::metadata(&usb_legal_path).map(|m| m.len()).unwrap_or(0);
+                    let rel = usb_legal_path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("legal_names.csv")
+                        .to_string();
+                    b.files_found.insert(rel, size);
+                }
+                b.warnings.retain(|w| !w.contains("legal_names.csv"));
             }
             self.preflight = Some(run_folder_preflight(&dest));
-        } else if self.legal_names_path.is_some() {
-            self.baseline_legal_names = updated_legal;
         }
 
         Ok(report)

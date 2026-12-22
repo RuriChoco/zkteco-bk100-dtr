@@ -576,8 +576,8 @@ mod tests {
     fn embedded_dpwh_dtr_base64_matches_asset_and_generates_compliant_xlsx() {
         use crate::attlog::{analyze_dtr, parse_attlog_file};
         use crate::dpwh_dtr::{
-            compute_dpwh_undertime_minutes, embedded_dpwh_seal_png, embedded_dtr_template_xls,
-            export_dpwh_dtr_xlsx, export_dpwh_template_xls,
+            compute_dpwh_undertime_minutes, embedded_bagong_pilipinas_png, embedded_dpwh_seal_png,
+            embedded_dtr_template_xls, export_dpwh_dtr_xlsx, export_dpwh_template_xls,
         };
         use chrono::NaiveDate;
 
@@ -594,6 +594,17 @@ mod tests {
 
         let seal_png = embedded_dpwh_seal_png().expect("decode base64 dpwh seal");
         assert!(seal_png.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        let disk_bp = fs::read(
+            repo_root
+                .join("assets")
+                .join("bagong-lipunan")
+                .join("BAGONG-PILIPINAS-LOGO-1-1.png"),
+        )
+        .expect("read BAGONG-PILIPINAS-LOGO-1-1.png");
+        let bp_png = embedded_bagong_pilipinas_png().expect("decode base64 bagong pilipinas logo");
+        assert!(bp_png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert_eq!(bp_png, disk_bp);
 
         // Verify undertime math against 08:00-12:00 / 13:00-17:00 on a weekday.
         let backup = load_usb_folder(&fixtures_dir()).expect("load fixtures");
@@ -620,6 +631,7 @@ mod tests {
         assert!(text.contains("DAILY TIME RECORD"));
         assert!(text.contains("TOTAL UNDERTIME"));
         assert!(text.contains("xl/media/image1.png"));
+        assert!(text.contains("xl/media/image2.png"));
         assert!(text.contains("xl/worksheets/sheet5.xml"));
 
         let _ = fs::remove_dir_all(&temp);

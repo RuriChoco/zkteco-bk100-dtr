@@ -1,3 +1,4 @@
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 //! Entry point and Rust FFI implementation for ZKTeco BK100Pro for DPWH R-IX.
 
 mod bridge;
@@ -17,7 +18,7 @@ use bk100_core::session::AppSession;
 use bk100_core::user_dat::{format_hexdump, role_label, UserRecord};
 use bk100_core::validator::{validate_draft, Severity};
 use bk100_core::xlsx_io::{export_dtr_daily_xlsx, export_dtr_raw_xlsx, export_roster_xlsx};
-use bk100_env::filesystem::detect_usb_drives;
+use bk100_env::filesystem::{clean_display_path, detect_usb_drives};
 use bk100_env::paths::local_backup_dir;
 use bk100_env::permissions::EnvSeverity;
 use chrono::NaiveDate;
@@ -187,23 +188,46 @@ fn build_snapshot(guard: &AppSession) -> ffi::SessionSnapshot {
         .collect();
 
     let drives = detect_usb_drives();
-    let folder_display = if backup.folder.as_os_str().is_empty() {
+    let clean_folder = if backup.folder.as_os_str().is_empty() {
+        std::path::PathBuf::new()
+    } else {
+        clean_display_path(&backup.folder)
+    };
+    let clean_folder_str = clean_folder.to_string_lossy().to_string();
+    let matched_drive = if clean_folder.as_os_str().is_empty() {
+        None
+    } else {
+        drives.iter().find(|d| {
+            let d_clean = clean_display_path(&d.path);
+            d_clean == clean_folder
+                || (cfg!(windows)
+                    && d_clean
+                        .to_string_lossy()
+                        .eq_ignore_ascii_case(&clean_folder_str))
+        })
+    };
+    let folder_display = if clean_folder.as_os_str().is_empty() {
         "New user.dat (not saved yet)".to_string()
-    } else if let Some(drive) = drives.iter().find(|d| d.path == backup.folder) {
+    } else if let Some(drive) = matched_drive {
         let fs_tag = if drive.fs_type.is_empty() {
             "USB".to_string()
         } else {
             drive.fs_type.to_ascii_uppercase()
         };
-        if guard.is_new_database {
-            format!("New user.dat -> USB Drive: {} ({fs_tag})", drive.label)
+        let label_text = if drive.label.starts_with("USB Drive") {
+            format!("{} ({fs_tag})", drive.label)
         } else {
             format!("USB Drive: {} ({fs_tag})", drive.label)
+        };
+        if guard.is_new_database {
+            format!("New user.dat -> {label_text}")
+        } else {
+            label_text
         }
     } else if guard.is_new_database {
-        format!("New user.dat -> Folder: {}", backup.folder.display())
+        format!("New user.dat -> Folder: {}", clean_folder.display())
     } else {
-        format!("Folder: {}", backup.folder.display())
+        format!("Folder: {}", clean_folder.display())
     };
 
     let problem_count = error_count + warning_count;
@@ -238,7 +262,7 @@ fn build_snapshot(guard: &AppSession) -> ffi::SessionSnapshot {
     ffi::SessionSnapshot {
         view_state: "loaded".to_string(),
         is_new_database: guard.is_new_database,
-        folder_path: backup.folder.to_string_lossy().to_string(),
+        folder_path: clean_folder_str,
         folder_display,
         summary_text,
         error_message: String::new(),

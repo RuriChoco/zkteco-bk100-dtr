@@ -9,8 +9,8 @@ use chrono::{Datelike, NaiveDate, NaiveTime, Weekday};
 
 use crate::attlog::{days_in_month, month_name, DailyDtrRow};
 use crate::dpwh_dtr_assets::{
-    DPWH_DTR_TEMPLATE_XLS_BASE64, DPWH_DTR_TEMPLATE_XLS_LEN, DPWH_SEAL_PNG_BASE64,
-    DPWH_SEAL_PNG_LEN,
+    BAGONG_PILIPINAS_PNG_BASE64, BAGONG_PILIPINAS_PNG_LEN, DPWH_DTR_TEMPLATE_XLS_BASE64,
+    DPWH_DTR_TEMPLATE_XLS_LEN, DPWH_SEAL_PNG_BASE64, DPWH_SEAL_PNG_LEN,
 };
 use crate::xlsx_io::{build_stored_zip, xml_escape};
 use crate::CoreError;
@@ -72,6 +72,18 @@ pub fn embedded_dpwh_seal_png() -> Result<Vec<u8>, CoreError> {
     if bytes.len() != DPWH_SEAL_PNG_LEN {
         return Err(CoreError::BinaryFormat(format!(
             "Embedded DPWH seal PNG decoded to {} bytes, expected {DPWH_SEAL_PNG_LEN}.",
+            bytes.len()
+        )));
+    }
+    Ok(bytes)
+}
+
+/// Return the raw PNG bytes of the embedded Bagong Pilipinas logo.
+pub fn embedded_bagong_pilipinas_png() -> Result<Vec<u8>, CoreError> {
+    let bytes = decode_base64(BAGONG_PILIPINAS_PNG_BASE64)?;
+    if bytes.len() != BAGONG_PILIPINAS_PNG_LEN {
+        return Err(CoreError::BinaryFormat(format!(
+            "Embedded Bagong Pilipinas PNG decoded to {} bytes, expected {BAGONG_PILIPINAS_PNG_LEN}.",
             bytes.len()
         )));
     }
@@ -179,6 +191,7 @@ fn group_dpwh_rows<'a>(
 fn build_dpwh_workbook_bytes(
     groups: Vec<((i32, u32, String), Vec<&DailyDtrRow>)>,
     seal_png: &[u8],
+    bagong_pilipinas_png: &[u8],
 ) -> Vec<u8> {
     let mut unique_months = BTreeSet::new();
     for &((y, m, _), _) in &groups {
@@ -242,6 +255,7 @@ fn build_dpwh_workbook_bytes(
                 DPWH_DRAWING_RELS_XML.as_bytes().to_vec(),
             ),
             ("xl/media/image1.png".to_string(), seal_png.to_vec()),
+            ("xl/media/image2.png".to_string(), bagong_pilipinas_png.to_vec()),
         ];
         v.extend(zip_entries);
         v
@@ -258,9 +272,10 @@ fn build_dpwh_workbook_bytes(
 pub fn export_dpwh_dtr_xlsx(rows: &[DailyDtrRow], target: &Path) -> Result<usize, CoreError> {
     let groups = group_dpwh_rows(rows)?;
     let seal_png = embedded_dpwh_seal_png()?;
+    let bagong_pilipinas_png = embedded_bagong_pilipinas_png()?;
     let ordered: Vec<_> = groups.into_iter().collect();
     let sheet_count = ordered.len();
-    let zip_bytes = build_dpwh_workbook_bytes(ordered, &seal_png);
+    let zip_bytes = build_dpwh_workbook_bytes(ordered, &seal_png, &bagong_pilipinas_png);
 
     let mut file = File::create(target).map_err(|e| {
         CoreError::Io(format!(
@@ -294,6 +309,7 @@ pub fn export_dpwh_dtr_folder(
     })?;
 
     let seal_png = embedded_dpwh_seal_png()?;
+    let bagong_pilipinas_png = embedded_bagong_pilipinas_png()?;
 
     let mut ordered: Vec<_> = groups.into_iter().collect();
     ordered.sort_by(|((y1, m1, id1), _), ((y2, m2, id2), _)| {
@@ -326,7 +342,11 @@ pub fn export_dpwh_dtr_folder(
         }
         used_names_lower.insert(candidate.to_ascii_lowercase());
 
-        let zip_bytes = build_dpwh_workbook_bytes(vec![((year, month, emp_id), emp_rows)], &seal_png);
+        let zip_bytes = build_dpwh_workbook_bytes(
+            vec![((year, month, emp_id), emp_rows)],
+            &seal_png,
+            &bagong_pilipinas_png,
+        );
         let out_path = target_dir.join(&candidate);
         let mut file = File::create(&out_path).map_err(|e| {
             CoreError::Io(format!(
@@ -897,9 +917,10 @@ const SHEET_RELS_XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalon
 const DPWH_DRAWING_RELS_XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
 <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"../media/image1.png\"/>\
+<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"../media/image2.png\"/>\
 </Relationships>";
 
-// Anchors the DPWH circular seal on the left of the centered header (B1..C5).
+// Anchors the DPWH circular seal on the left (B1..C5) and Bagong Pilipinas logo on the right (I1..I5).
 const DPWH_DRAWING_XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <xdr:wsDr xmlns:xdr=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" \
 xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" \
@@ -910,6 +931,15 @@ xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">
 <xdr:pic>\
 <xdr:nvPicPr><xdr:cNvPr id=\"1\" name=\"DPWH Seal\" descr=\"DPWH.png\"/><xdr:cNvPicPr/></xdr:nvPicPr>\
 <xdr:blipFill><a:blip r:embed=\"rId1\"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>\
+<xdr:spPr><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></xdr:spPr>\
+</xdr:pic><xdr:clientData/>\
+</xdr:twoCellAnchor>\
+<xdr:twoCellAnchor editAs=\"oneCell\">\
+<xdr:from><xdr:col>8</xdr:col><xdr:colOff>250000</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>15000</xdr:rowOff></xdr:from>\
+<xdr:to><xdr:col>8</xdr:col><xdr:colOff>1040000</xdr:colOff><xdr:row>5</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>\
+<xdr:pic>\
+<xdr:nvPicPr><xdr:cNvPr id=\"2\" name=\"Bagong Pilipinas\" descr=\"BAGONG-PILIPINAS-LOGO-1-1.png\"/><xdr:cNvPicPr/></xdr:nvPicPr>\
+<xdr:blipFill><a:blip r:embed=\"rId2\"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>\
 <xdr:spPr><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></xdr:spPr>\
 </xdr:pic><xdr:clientData/>\
 </xdr:twoCellAnchor></xdr:wsDr>";

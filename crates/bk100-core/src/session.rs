@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use bk100_env::filesystem::{find_attlog_files, find_file_case_insensitive};
+use bk100_env::filesystem::{clean_display_path, find_attlog_files, find_file_case_insensitive};
 use bk100_env::paths::{local_app_data_dir, local_backup_dir, local_legal_names_path_in};
 use bk100_env::{run_folder_preflight, EnvPreflightReport};
 
@@ -137,7 +137,7 @@ pub fn load_usb_folder(folder: &Path) -> Result<UsbBackupData, CoreError> {
         )));
     }
 
-    let root = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    let root = clean_display_path(folder);
     let mut data = UsbBackupData {
         folder: root.clone(),
         users: Vec::new(),
@@ -469,7 +469,7 @@ impl AppSession {
                         dir.display()
                     ));
                 }
-                let root = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+                let root = clean_display_path(dir);
                 let pre = run_folder_preflight(&root);
                 (root, Some(pre))
             }
@@ -857,7 +857,7 @@ impl AppSession {
 
         // Update baseline when saving back to the open folder or saving a new database for the first time.
         let adopt_folder = backup.folder.as_os_str().is_empty()
-            || fs::canonicalize(&dest).ok() == fs::canonicalize(&backup.folder).ok();
+            || clean_display_path(&dest) == clean_display_path(&backup.folder);
         if adopt_folder {
             let mut new_base = BTreeMap::new();
             for u in &backup.users {
@@ -869,7 +869,7 @@ impl AppSession {
             self.baseline_legal_names = updated_legal;
             self.is_new_database = false;
             if let Some(b) = &mut self.backup {
-                b.folder = fs::canonicalize(&dest).unwrap_or_else(|_| dest.clone());
+                b.folder = clean_display_path(&dest);
                 b.files_found
                     .insert("user.dat".to_string(), report.byte_len as u64);
                 if usb_legal_path.is_file() {

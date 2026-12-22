@@ -8,7 +8,7 @@ pub mod permissions;
 use std::fs;
 use std::path::Path;
 
-use filesystem::{detect_usb_drives, is_subfolder_of_usb_drive};
+use filesystem::{clean_display_path, detect_usb_drives, is_subfolder_of_usb_drive};
 use paths::local_backup_dir;
 use permissions::{check_dir_readable, check_dir_writable_and_atomic, EnvSeverity, PreflightCheck};
 
@@ -32,11 +32,9 @@ pub fn run_folder_preflight(dir: &Path) -> EnvPreflightReport {
     }
 
     let drives = detect_usb_drives();
-    let canon_dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let canon_dir = clean_display_path(dir);
 
-    if let Some(drive) = drives.iter().find(|d| {
-        fs::canonicalize(&d.path).unwrap_or_else(|_| d.path.clone()) == canon_dir
-    }) {
+    if let Some(drive) = drives.iter().find(|d| clean_display_path(&d.path) == canon_dir) {
         if drive.is_fat32 {
             checks.push(PreflightCheck {
                 severity: EnvSeverity::Pass,
@@ -223,5 +221,27 @@ mod tests {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn strip_windows_verbatim_prefix_formats_friendly_paths() {
+        use filesystem::strip_windows_verbatim_prefix;
+
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\E:\")),
+            PathBuf::from(r"E:\")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\C:\Users\Staff\DTR")),
+            PathBuf::from(r"C:\Users\Staff\DTR")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\UNC\server\share\dtr")),
+            PathBuf::from(r"\\server\share\dtr")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new("/run/media/usb")),
+            PathBuf::from("/run/media/usb")
+        );
     }
 }

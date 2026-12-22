@@ -440,7 +440,7 @@ std::int32_t verify_qt_ui(rust::Str initial_folder, rust::Str out_dir) {
              .exportDpwhTemplateXls(QString::fromStdString(out_xls_tmpl.string()))
              .value(QStringLiteral("ok"))
              .toBool() ||
-        !fs::exists(out_xls_tmpl) || fs::file_size(out_xls_tmpl) != 112640) {
+        !fs::exists(out_xls_tmpl) || fs::file_size(out_xls_tmpl) != 98816) {
         return fail("Embedded DPWH blank template (.xls) export failed");
     }
     // Copy one generated employee DPWH DTR into out_path for visual inspection

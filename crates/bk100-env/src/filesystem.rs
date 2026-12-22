@@ -62,12 +62,30 @@ pub fn find_attlog_files(dir: &Path) -> Vec<PathBuf> {
     matches
 }
 
+/// Strip Windows extended-length verbatim prefixes (`\\?\` and `\\?\UNC\`) for friendly display.
+pub fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{unc}"));
+    }
+    if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+        return PathBuf::from(stripped);
+    }
+    path.to_path_buf()
+}
+
+/// Canonicalize `path` when possible and remove Windows `\\?\` prefixes for display and matching.
+pub fn clean_display_path(path: &Path) -> PathBuf {
+    let canon = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    strip_windows_verbatim_prefix(&canon)
+}
+
 /// Return the USB drive root if `path` is a nested subfolder inside a detected removable drive.
 /// The BK100 Pro ignores files inside subfolders and reads only the USB root directory.
 pub fn is_subfolder_of_usb_drive(path: &Path, drives: &[UsbDrive]) -> Option<PathBuf> {
-    let canon_target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let canon_target = clean_display_path(path);
     for drive in drives {
-        let canon_root = fs::canonicalize(&drive.path).unwrap_or_else(|_| drive.path.clone());
+        let canon_root = clean_display_path(&drive.path);
         if canon_target != canon_root && canon_target.starts_with(&canon_root) {
             return Some(drive.path.clone());
         }

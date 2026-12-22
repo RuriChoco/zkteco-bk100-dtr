@@ -77,7 +77,7 @@ fn main() {
     emit_qt6_link_flags(qt_cfg);
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        embed_windows_exe_icon(&out_dir);
+        embed_windows_resources(&out_dir);
     }
 }
 
@@ -312,7 +312,7 @@ fn compile_embedded_app_icon(rcc: &Path, out_dir: &Path, output: &Path) {
     run_rcc(rcc, "bk100_icon", &icon_qrc, output);
 }
 
-fn embed_windows_exe_icon(out_dir: &Path) {
+fn embed_windows_resources(out_dir: &Path) {
     let ico_src = Path::new("../../assets/appico.ico");
     let staged_ico = out_dir.join("appico.ico");
     std::fs::copy(ico_src, &staged_ico).unwrap_or_else(|e| {
@@ -322,8 +322,76 @@ fn embed_windows_exe_icon(out_dir: &Path) {
             staged_ico.display()
         )
     });
+
+    let ver_major = env::var("CARGO_PKG_VERSION_MAJOR").unwrap_or_else(|_| "0".to_string());
+    let ver_minor = env::var("CARGO_PKG_VERSION_MINOR").unwrap_or_else(|_| "1".to_string());
+    let ver_patch = env::var("CARGO_PKG_VERSION_PATCH").unwrap_or_else(|_| "0".to_string());
+    let ver_str = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.1.0".to_string());
+
+    let manifest_path = out_dir.join("bk100_app.manifest");
+    let manifest_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity
+    version="{ver_major}.{ver_minor}.{ver_patch}.0"
+    processorArchitecture="*"
+    name="ph.gov.dpwh.rix.bk100dtr"
+    type="win32"/>
+  <description>ZKTeco BK100Pro DTR Utility for DPWH Region IX</description>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}}"/>
+    </application>
+  </compatibility>
+</assembly>
+"#
+    );
+    std::fs::write(&manifest_path, manifest_xml).expect("Failed to write bk100_app.manifest");
+
+    // Pure numeric VERSIONINFO flags avoid requiring winver.h on rc.exe or windres.
     let rc_path = out_dir.join("bk100_app.rc");
-    std::fs::write(&rc_path, "1 ICON \"appico.ico\"\n").expect("Failed to write bk100_app.rc");
+    let rc_src = format!(
+        r#"1 ICON "appico.ico"
+1 24 "bk100_app.manifest"
+
+1 VERSIONINFO
+FILEVERSION {ver_major},{ver_minor},{ver_patch},0
+PRODUCTVERSION {ver_major},{ver_minor},{ver_patch},0
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0x0L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "DPWH Region IX (1st DEO)\0"
+      VALUE "FileDescription", "ZKTeco BK100Pro DTR Utility\0"
+      VALUE "FileVersion", "{ver_str}.0\0"
+      VALUE "InternalName", "bk100-app\0"
+      VALUE "LegalCopyright", "GPL-3.0-or-later (Mizumo-prjkt & RuriChoco)\0"
+      VALUE "OriginalFilename", "bk100-app.exe\0"
+      VALUE "ProductName", "ZKTeco BK100Pro for DPWH R-IX\0"
+      VALUE "ProductVersion", "{ver_str}\0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END
+"#
+    );
+    std::fs::write(&rc_path, rc_src).expect("Failed to write bk100_app.rc");
 
     let is_msvc = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
     if is_msvc {
@@ -334,7 +402,7 @@ fn embed_windows_exe_icon(out_dir: &Path) {
             .arg(&res_path)
             .arg(&rc_path)
             .status()
-            .expect("Failed to run rc.exe to embed Windows application icon");
+            .expect("Failed to run rc.exe to embed Windows resources");
         assert!(status.success(), "rc.exe failed with status {status}");
         println!("cargo:rustc-link-arg-bins={}", res_path.display());
     } else {
@@ -347,7 +415,7 @@ fn embed_windows_exe_icon(out_dir: &Path) {
             .arg("-o")
             .arg(&obj_path)
             .status()
-            .expect("Failed to run windres to embed Windows application icon");
+            .expect("Failed to run windres to embed Windows resources");
         assert!(status.success(), "windres failed with status {status}");
         println!("cargo:rustc-link-arg-bins={}", obj_path.display());
     }

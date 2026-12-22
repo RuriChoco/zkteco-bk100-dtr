@@ -124,6 +124,9 @@ jobs:
 
       - name: Package portable Windows zip with windeployqt
         shell: pwsh
+        env:
+          WINDOWS_SIGN_PFX_B64: ${{ secrets.WINDOWS_SIGN_PFX_B64 }}
+          WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
         run: |
           python scripts/build.py package `
             --platform windows `

@@ -16,3 +16,15 @@ __pycache__/
 /local-hw-fixtures/
 /prototype-py/
 /internal
+
+# Code signing certificates & private keys (never commit to git)
+/certs/
+*.pfx
+*.p12
+*.pvk
+*.spc
+*.key
+*.pem
+*.cer
+*.crt
+*.jks

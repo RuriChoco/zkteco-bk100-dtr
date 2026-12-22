@@ -129,6 +129,7 @@ jobs:
     needs: [meta]
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_windows != false }}
     uses: ./.github/workflows/windows.yaml
+    secrets: inherit
     with:
       version_label: ${{ needs.meta.outputs.version_label }}
       build_number: ${{ needs.meta.outputs.build_number }}

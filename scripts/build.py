@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime as dt
+import getpass
 import hashlib
 import os
 import platform
@@ -14,6 +16,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import urllib.request
 import zipfile
@@ -23,6 +26,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 APP_BIN_BASE = "bk100-app"
 PACKAGE_PREFIX = "bk100-dtr"
 DESKTOP_APP_ID = "ph.gov.dpwh.rix.bk100dtr"
+DEFAULT_SIGN_SUBJECT = "CN=ZKTeco BK100Pro DTR (DPWH R-IX), O=DPWH Region IX, C=PH"
+DEFAULT_TIMESTAMP_URLS = (
+    "http://timestamp.digicert.com",
+    "http://timestamp.sectigo.com",
+)
 LINUXDEPLOY_URL = "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage"
 LINUXDEPLOY_QT_URL = "https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage"
 
@@ -382,6 +390,361 @@ def cmd_verify_ui(args: argparse.Namespace) -> int:
     return 0
 
 
+def find_signtool() -> str | None:
+    found = shutil.which("signtool.exe") or shutil.which("signtool")
+    if found:
+        return found
+    kits_bin = Path(r"C:\Program Files (x86)\Windows Kits\10\bin")
+    if kits_bin.is_dir():
+        candidates = sorted(kits_bin.glob("*/x64/signtool.exe"), reverse=True)
+        if candidates:
+            return str(candidates[0])
+    return None
+
+
+def _resolve_signing_inputs(
+    pfx_path: str | None,
+    pfx_b64: str | None,
+    password: str | None,
+) -> tuple[Path | None, str, Path | None]:
+    resolved_pass = password if password is not None else os.environ.get("WINDOWS_SIGN_PFX_PASSWORD", "")
+    explicit_path = (pfx_path or os.environ.get("WINDOWS_SIGN_PFX_PATH", "")).strip()
+    if explicit_path:
+        path = Path(explicit_path).expanduser().resolve()
+        if not path.is_file():
+            raise SystemExit(f"Signing PFX file not found: {path}")
+        return path, resolved_pass, None
+
+    raw_b64 = (pfx_b64 if pfx_b64 is not None else os.environ.get("WINDOWS_SIGN_PFX_B64", "")).strip()
+    if raw_b64:
+        try:
+            decoded = base64.b64decode(raw_b64, validate=False)
+        except Exception as exc:
+            raise SystemExit(f"Invalid base64 in WINDOWS_SIGN_PFX_B64: {exc}") from exc
+        if not decoded:
+            raise SystemExit("WINDOWS_SIGN_PFX_B64 decoded to empty bytes.")
+        fd, tmp_name = tempfile.mkstemp(prefix="bk100_sign_", suffix=".pfx")
+        tmp_path = Path(tmp_name)
+        try:
+            os.fchmod(fd, 0o600)
+        except AttributeError:
+            pass
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(decoded)
+        return tmp_path, resolved_pass, tmp_path
+
+    return None, resolved_pass, None
+
+
+def sign_windows_binary(
+    exe_path: Path,
+    *,
+    pfx_path: str | None = None,
+    pfx_b64: str | None = None,
+    password: str | None = None,
+    timestamp_urls: tuple[str, ...] = DEFAULT_TIMESTAMP_URLS,
+    no_timestamp: bool = False,
+) -> bool:
+    """Sign a Windows PE executable with Authenticode SHA-256. Returns True if signed."""
+    target = exe_path.resolve()
+    if not target.is_file():
+        raise SystemExit(f"Target executable not found: {target}")
+
+    resolved_pfx, resolved_pass, temp_pfx = _resolve_signing_inputs(pfx_path, pfx_b64, password)
+    if resolved_pfx is None:
+        log("WARN", f"No signing certificate configured; leaving {target.name} unsigned.")
+        return False
+
+    try:
+        if os.name == "nt":
+            signtool = find_signtool()
+            if not signtool:
+                raise SystemExit("signtool.exe not found. Install the Windows 10/11 SDK.")
+
+            urls = (None,) if no_timestamp else timestamp_urls
+            signed = False
+            for tsa_url in urls:
+                cmd = [
+                    signtool,
+                    "sign",
+                    "/fd",
+                    "SHA256",
+                    "/f",
+                    str(resolved_pfx),
+                ]
+                if resolved_pass:
+                    cmd.extend(["/p", resolved_pass])
+                if tsa_url:
+                    cmd.extend(["/tr", tsa_url, "/td", "SHA256"])
+                cmd.extend(["/d", "ZKTeco BK100Pro for DPWH R-IX", str(target)])
+
+                # Do not print the command line because /p contains the private key password.
+                tsa_label = tsa_url or "no-timestamp"
+                log("SIGN", f"Signing {target.name} with signtool.exe (SHA-256, {tsa_label})...")
+                started = time.monotonic()
+                proc = subprocess.run(cmd, cwd=str(REPO_ROOT), text=True)
+                elapsed = time.monotonic() - started
+                log("EXIT", f"code={proc.returncode} elapsed={elapsed:.2f}s (signtool.exe)")
+                if proc.returncode == 0:
+                    signed = True
+                    break
+                log("WARN", f"signtool.exe failed with timestamp server {tsa_label}.")
+
+            if not signed:
+                raise SystemExit("signtool.exe failed to sign executable with all configured timestamp servers.")
+
+            verify = subprocess.run(
+                [signtool, "verify", "/v", str(target)],
+                cwd=str(REPO_ROOT),
+                text=True,
+                capture_output=True,
+            )
+            if verify.returncode == 0:
+                log("OK", f"Authenticode signature verified: {target.name}")
+            else:
+                log(
+                    "INFO",
+                    "Executable signed; signtool verify returned non-zero (expected for self-signed certs not yet in Trusted Root).",
+                )
+            return True
+
+        osslsigncode = shutil.which("osslsigncode")
+        if not osslsigncode:
+            log(
+                "WARN",
+                "osslsigncode not found on this host. Sign on Windows with signtool.exe, install osslsigncode, or use GitHub Actions CI.",
+            )
+            return False
+
+        signed_tmp = target.with_suffix(target.suffix + ".signed")
+        try:
+            cmd = [
+                osslsigncode,
+                "sign",
+                "-pkcs12",
+                str(resolved_pfx),
+                "-h",
+                "sha256",
+                "-n",
+                "ZKTeco BK100Pro for DPWH R-IX",
+                "-in",
+                str(target),
+                "-out",
+                str(signed_tmp),
+            ]
+            if resolved_pass:
+                cmd.extend(["-pass", resolved_pass])
+            if not no_timestamp and timestamp_urls:
+                cmd.extend(["-ts", timestamp_urls[0]])
+            log("SIGN", f"Signing {target.name} with osslsigncode (SHA-256)...")
+            started = time.monotonic()
+            proc = subprocess.run(cmd, cwd=str(REPO_ROOT), text=True)
+            elapsed = time.monotonic() - started
+            log("EXIT", f"code={proc.returncode} elapsed={elapsed:.2f}s (osslsigncode)")
+            if proc.returncode != 0:
+                raise SystemExit(f"osslsigncode failed with exit code {proc.returncode}")
+            signed_tmp.replace(target)
+            log("OK", f"Signed executable: {target.name}")
+            return True
+        finally:
+            if signed_tmp.exists():
+                signed_tmp.unlink()
+    finally:
+        if temp_pfx and temp_pfx.exists():
+            temp_pfx.unlink()
+
+
+def cmd_gen_cert(args: argparse.Namespace) -> int:
+    banner("Generate Windows Code Signing Certificate (Self-Signed)")
+
+    out_dir = Path(args.out_dir).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    pfx_path = out_dir / "bk100-codesign.pfx"
+    cer_path = out_dir / "bk100-codesign.cer"
+
+    password = args.password
+    if password is None:
+        password = os.environ.get("WINDOWS_SIGN_PFX_PASSWORD", "")
+    if not password:
+        if sys.stdin.isatty():
+            password = getpass.getpass("Enter password for bk100-codesign.pfx: ")
+            confirm = getpass.getpass("Confirm password: ")
+            if password != confirm:
+                log("ERROR", "Passwords do not match.")
+                return 1
+        else:
+            log("ERROR", "Provide --password or set WINDOWS_SIGN_PFX_PASSWORD in non-interactive mode.")
+            return 1
+    if not password:
+        log("ERROR", "Certificate password cannot be empty.")
+        return 1
+
+    if os.name == "nt":
+        ps_script = f"""
+$ErrorActionPreference = 'Stop'
+$pw = ConvertTo-SecureString -String $env:BK100_CERT_PW -Force -AsPlainText
+$cert = New-SelfSignedCertificate -Type CodeSigningCert `
+  -Subject '{args.subject.replace("'", "''")}' `
+  -KeyAlgorithm RSA -KeyLength 3072 -HashAlgorithm SHA256 `
+  -NotAfter (Get-Date).AddDays({int(args.days)}) `
+  -CertStoreLocation 'Cert:\\CurrentUser\\My'
+Export-PfxCertificate -Cert $cert -FilePath '{str(pfx_path).replace("'", "''")}' -Password $pw | Out-Null
+Export-Certificate -Cert $cert -FilePath '{str(cer_path).replace("'", "''")}' | Out-Null
+Write-Output ("THUMBPRINT=" + $cert.Thumbprint)
+"""
+        env = {"BK100_CERT_PW": password}
+        proc = subprocess.run(
+            ["pwsh", "-NoProfile", "-Command", ps_script],
+            env={**os.environ, **env},
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            log("ERROR", proc.stderr.strip() or proc.stdout.strip() or "PowerShell cert generation failed.")
+            return proc.returncode
+        thumbprint = ""
+        for line in proc.stdout.splitlines():
+            if line.startswith("THUMBPRINT="):
+                thumbprint = line.split("=", 1)[1].strip()
+        log("OK", f"Created PFX : {pfx_path}")
+        log("OK", f"Created CER : {cer_path}")
+        if thumbprint:
+            log("INFO", f"Thumbprint  : {thumbprint}")
+    else:
+        openssl = shutil.which("openssl")
+        if not openssl:
+            log("ERROR", "openssl not found in PATH.")
+            return 1
+
+        subj_parts = [p.strip() for p in args.subject.split(",") if p.strip()]
+        openssl_subj = "/" + "/".join(subj_parts)
+        with tempfile.TemporaryDirectory(prefix="bk100_cert_") as tmp_str:
+            tmp_dir = Path(tmp_str)
+            cnf_path = tmp_dir / "codesign.cnf"
+            key_path = tmp_dir / "codesign.key"
+            pem_path = tmp_dir / "codesign.pem"
+            cnf_path.write_text(
+                "\n".join(
+                    [
+                        "[req]",
+                        "distinguished_name = dn",
+                        "x509_extensions = v3_codesign",
+                        "prompt = no",
+                        "[dn]",
+                        *[p for p in subj_parts if "=" in p],
+                        "[v3_codesign]",
+                        "basicConstraints = critical, CA:FALSE",
+                        "keyUsage = critical, digitalSignature",
+                        "extendedKeyUsage = critical, codeSigning",
+                        "subjectKeyIdentifier = hash",
+                        "authorityKeyIdentifier = keyid:always, issuer",
+                        "",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            run_cmd(
+                [
+                    openssl,
+                    "req",
+                    "-x509",
+                    "-newkey",
+                    "rsa:3072",
+                    "-nodes",
+                    "-sha256",
+                    "-days",
+                    str(int(args.days)),
+                    "-subj",
+                    openssl_subj,
+                    "-config",
+                    str(cnf_path),
+                    "-extensions",
+                    "v3_codesign",
+                    "-keyout",
+                    str(key_path),
+                    "-out",
+                    str(pem_path),
+                ]
+            )
+            run_cmd(
+                [
+                    openssl,
+                    "x509",
+                    "-in",
+                    str(pem_path),
+                    "-outform",
+                    "DER",
+                    "-out",
+                    str(cer_path),
+                ]
+            )
+            pkcs12_cmd = [
+                openssl,
+                "pkcs12",
+                "-export",
+                "-out",
+                str(pfx_path),
+                "-inkey",
+                str(key_path),
+                "-in",
+                str(pem_path),
+                "-certpbe",
+                "AES-256-CBC",
+                "-keypbe",
+                "AES-256-CBC",
+                "-macalg",
+                "sha256",
+                "-passout",
+                "env:BK100_CERT_PW",
+            ]
+            log("EXEC", "openssl pkcs12 -export ... (password passed via environment)")
+            proc = subprocess.run(
+                pkcs12_cmd,
+                env={**os.environ, "BK100_CERT_PW": password},
+                text=True,
+            )
+            if proc.returncode != 0:
+                log("ERROR", f"openssl pkcs12 failed with code {proc.returncode}")
+                return proc.returncode
+
+        try:
+            pfx_path.chmod(0o600)
+        except OSError:
+            pass
+
+        fp_sha1 = capture_cmd([openssl, "x509", "-inform", "DER", "-in", str(cer_path), "-noout", "-fingerprint", "-sha1"])
+        fp_sha256 = capture_cmd([openssl, "x509", "-inform", "DER", "-in", str(cer_path), "-noout", "-fingerprint", "-sha256"])
+        log("OK", f"Created PFX (private, keep secret): {pfx_path}")
+        log("OK", f"Created CER (public, share with IT): {cer_path}")
+        if fp_sha1:
+            log("INFO", fp_sha1)
+        if fp_sha256:
+            log("INFO", fp_sha256)
+
+    log("INFO", "Next steps:")
+    log("INFO", f"  1. Add GitHub Secret WINDOWS_SIGN_PFX_B64 from base64 of {pfx_path.name}")
+    log("INFO", "  2. Add GitHub Secret WINDOWS_SIGN_PFX_PASSWORD with the password you just set")
+    log("INFO", f"  3. Share ONLY {cer_path.name} (never the .pfx) with DPWH Regional IT for Trend Micro whitelisting.")
+    return 0
+
+
+def cmd_sign_windows(args: argparse.Namespace) -> int:
+    banner("Sign Windows Executable (Authenticode SHA-256)")
+    target = Path(args.file).resolve() if args.file else binary_path("release")
+    ts_urls = (args.timestamp_url,) if args.timestamp_url else DEFAULT_TIMESTAMP_URLS
+    signed = sign_windows_binary(
+        target,
+        pfx_path=args.pfx,
+        password=args.password,
+        timestamp_urls=ts_urls,
+        no_timestamp=args.no_timestamp,
+    )
+    if not signed:
+        return 1
+    log("OK", f"SHA-256 ({target.name}): {sha256_file(target)}")
+    return 0
+
+
 def cmd_package(args: argparse.Namespace) -> int:
     banner(f"Package Distributable Archive ({args.platform} / {args.profile})")
 
@@ -425,6 +788,7 @@ def cmd_package(args: argparse.Namespace) -> int:
                 shutil.copy2(src, dst)
                 log("COPY", f"{src} -> {dst}")
 
+    sign_status = "N/A"
     if args.platform == "windows":
         windeployqt = find_qt_tool("windeployqt")
         if not windeployqt:
@@ -444,6 +808,22 @@ def cmd_package(args: argparse.Namespace) -> int:
             str(staged_bin),
         ]
         run_cmd(deploy_cmd)
+
+        has_signing_input = bool(
+            (args.sign_pfx or "").strip()
+            or os.environ.get("WINDOWS_SIGN_PFX_PATH", "").strip()
+            or os.environ.get("WINDOWS_SIGN_PFX_B64", "").strip()
+        )
+        if has_signing_input:
+            did_sign = sign_windows_binary(
+                staged_bin,
+                pfx_path=args.sign_pfx or None,
+                no_timestamp=args.no_timestamp,
+            )
+            sign_status = "Signed (Authenticode SHA-256)" if did_sign else "Unsigned"
+        else:
+            log("WARN", "WINDOWS_SIGN_PFX_B64 / WINDOWS_SIGN_PFX_PATH not set; packaging unsigned bk100-app.exe.")
+            sign_status = "Unsigned"
 
         archive_path = release_dir / f"{bundle_name}.zip"
         file_count = 0
@@ -466,18 +846,18 @@ def cmd_package(args: argparse.Namespace) -> int:
         log("OK", f"Created Linux tarball: {archive_path} ({file_count} files, {format_size(archive_path.stat().st_size)})")
 
     if args.step_summary:
-        append_step_summary(
-            args.step_summary,
-            "\n".join(
-                [
-                    f"### {args.platform.capitalize()} Build Artifact",
-                    "",
-                    "| File | Size | SHA-256 |",
-                    "| :--- | :--- | :--- |",
-                    f"| `{archive_path.name}` | {format_size(archive_path.stat().st_size)} | `{sha256_file(archive_path)}` |",
-                ]
-            ),
-        )
+        summary_lines = [
+            f"### {args.platform.capitalize()} Build Artifact",
+            "",
+            "| File | Size | SHA-256 |",
+            "| :--- | :--- | :--- |",
+            f"| `{archive_path.name}` | {format_size(archive_path.stat().st_size)} | `{sha256_file(archive_path)}` |",
+        ]
+        if args.platform == "windows":
+            summary_lines.append(
+                f"| `{staged_bin.name}` ({sign_status}) | {format_size(staged_bin.stat().st_size)} | `{sha256_file(staged_bin)}` |"
+            )
+        append_step_summary(args.step_summary, "\n".join(summary_lines))
     return 0
 
 
@@ -849,8 +1229,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_pkg.add_argument("--version", default="")
     p_pkg.add_argument("--dist-dir", default="target/dist")
     p_pkg.add_argument("--release-dir", default="target/release-assets")
+    p_pkg.add_argument("--sign-pfx", default="", help="Optional PFX path for Windows Authenticode signing.")
+    p_pkg.add_argument("--no-timestamp", action="store_true", help="Skip RFC 3161 timestamping when signing.")
     p_pkg.add_argument("--step-summary", default=None)
     p_pkg.set_defaults(func=cmd_package)
+
+    p_cert = sub.add_parser("gen-cert", help="Generate a self-signed Windows Code Signing certificate (.pfx + .cer).")
+    p_cert.add_argument("--out-dir", default="certs")
+    p_cert.add_argument("--subject", default=DEFAULT_SIGN_SUBJECT)
+    p_cert.add_argument("--days", type=int, default=1095)
+    p_cert.add_argument("--password", default=None)
+    p_cert.set_defaults(func=cmd_gen_cert)
+
+    p_sign = sub.add_parser("sign-windows", help="Sign a Windows executable with Authenticode SHA-256.")
+    p_sign.add_argument("--file", default="")
+    p_sign.add_argument("--pfx", default=None)
+    p_sign.add_argument("--password", default=None)
+    p_sign.add_argument("--timestamp-url", default="")
+    p_sign.add_argument("--no-timestamp", action="store_true")
+    p_sign.set_defaults(func=cmd_sign_windows)
 
     p_appimg = sub.add_parser("appimage", help="Build a portable Linux x86_64 AppImage with Qt 6 bundled.")
     p_appimg.add_argument("--profile", choices=("debug", "release"), default="release")

@@ -935,11 +935,11 @@ xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">
 </xdr:pic><xdr:clientData/>\
 </xdr:twoCellAnchor>\
 <xdr:twoCellAnchor editAs=\"oneCell\">\
-<xdr:from><xdr:col>8</xdr:col><xdr:colOff>250000</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>15000</xdr:rowOff></xdr:from>\
-<xdr:to><xdr:col>8</xdr:col><xdr:colOff>1040000</xdr:colOff><xdr:row>5</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>\
+<xdr:from><xdr:col>8</xdr:col><xdr:colOff>190000</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>15000</xdr:rowOff></xdr:from>\
+<xdr:to><xdr:col>8</xdr:col><xdr:colOff>1075000</xdr:colOff><xdr:row>5</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>\
 <xdr:pic>\
 <xdr:nvPicPr><xdr:cNvPr id=\"2\" name=\"Bagong Pilipinas\" descr=\"BAGONG-PILIPINAS-LOGO-1-1.png\"/><xdr:cNvPicPr/></xdr:nvPicPr>\
-<xdr:blipFill><a:blip r:embed=\"rId2\"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>\
+<xdr:blipFill><a:blip r:embed=\"rId2\"/><a:srcRect l=\"9767\" t=\"12500\" r=\"8372\" b=\"14286\"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>\
 <xdr:spPr><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></xdr:spPr>\
 </xdr:pic><xdr:clientData/>\
 </xdr:twoCellAnchor></xdr:wsDr>";
